@@ -1,0 +1,175 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html:not(.dark) {
+    color-scheme: light;
+  }
+
+  body {
+    overflow-x: clip;
+    min-height: 100dvh;
+    touch-action: manipulation;
+  }
+
+  button,
+  a,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+}
+
+.font-display {
+  font-family: 'Barlow Condensed', 'Inter', sans-serif;
+}
+
+.font-slogan {
+  font-family: 'Caveat', Georgia, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Catalog card performance optimization */
+.catalog-card-opt {
+  content-visibility: auto;
+  contain-intrinsic-size: 1px 160px;
+}
+
+/* Subtle custom scrollbars — thin 5px, transparent track, no arrows */
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Brasa e Gelo atmospheric lighting (GPU static radial layers) */
+.bg-brasa-gelo-dark {
+  background-color: #090e1a;
+  background-image:
+    radial-gradient(ellipse 58% 44% at 6% 12%, rgba(56, 189, 248, 0.13) 0%, transparent 66%),
+    radial-gradient(ellipse 56% 44% at 94% 18%, rgba(255, 90, 0, 0.14) 0%, transparent 66%),
+    radial-gradient(ellipse 46% 36% at 12% 78%, rgba(14, 165, 233, 0.08) 0%, transparent 70%),
+    radial-gradient(ellipse 48% 36% at 90% 84%, rgba(249, 115, 22, 0.09) 0%, transparent 70%);
+}
+
+.bg-brasa-gelo-light {
+  background-color: #faf8f5;
+  background-image:
+    radial-gradient(ellipse 56% 40% at 8% 10%, rgba(14, 165, 233, 0.08) 0%, transparent 64%),
+    radial-gradient(ellipse 54% 40% at 92% 16%, rgba(255, 90, 0, 0.08) 0%, transparent 64%);
+}
+
+/* Subtle thematic card inner edge sheen */
+.card-brasa-gelo {
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(56, 189, 248, 0.08), transparent 45%),
+    radial-gradient(circle at 100% 100%, rgba(255, 90, 0, 0.09), transparent 45%);
+}
+
+html:not(.dark) .card-brasa-gelo {
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(14, 165, 233, 0.05), transparent 42%),
+    radial-gradient(circle at 100% 100%, rgba(255, 90, 0, 0.05), transparent 42%);
+}
+
+/* GPU-only animations */
+@keyframes hero-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+.animate-hero-float {
+  animation: hero-float 4.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes wa-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.48;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.animate-wa-ring {
+  animation: wa-ring 3.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes status-dot-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.6;
+  }
+}
+
+.animate-status-dot {
+  animation: status-dot-pulse 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Modal & Sheet GPU transitions */
+.sheet-panel-enter {
+  transition: transform 150ms cubic-bezier(0.32, 0.72, 0, 1), opacity 110ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-hero-float,
+  .animate-wa-ring,
+  .animate-status-dot {
+    animation: none !important;
+  }
+  .sheet-panel-enter {
+    transition-duration: 1ms !important;
+  }
+}

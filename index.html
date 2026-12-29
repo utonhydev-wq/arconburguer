@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Arcon Burguer — Na Brasa | Cardápio Digital</title>
+    <meta
+      name="description"
+      content="Cardápio digital e pedidos via WhatsApp da Arcon Burguer — Na Brasa em Prazeres, Jaboatão dos Guararapes. Brasa e Gelo em perfeita harmonia!"
+    />
+    <meta property="og:title" content="Arcon Burguer — Na Brasa | Cardápio Digital" />
+    <meta
+      property="og:description"
+      content="Hamburgueria na brasa de Prazeres e hamburgueria para refrigerista do Brasil. Monte seu burger e peça direto no WhatsApp!"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/assets/aistudio/arcon_burguer_logo_4k_806b1fdb.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#090E1A" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Arcon" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/assets/aistudio/arcon_burguer_logo_4k_806b1fdb.png" />
+    <link rel="apple-touch-icon" href="/assets/aistudio/arcon_burguer_logo_4k_806b1fdb.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,700;0,800;1,700&family=Caveat:wght@600;700&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('arcon-theme');
+          var isLight = saved === 'light';
+          var root = document.documentElement;
+          if (isLight) {
+            root.classList.remove('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#FAF8F5');
+          } else {
+            root.classList.add('dark');
+          }
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+  </head>
+  <body class="bg-[#FAF8F5] text-[#0F172A] dark:bg-[#090E1A] dark:text-[#F8FAFC] antialiased selection:bg-[#FF5A00]/30 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

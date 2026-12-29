@@ -1,0 +1,6 @@
+{
+  "name": "Arcon Burguer — Na Brasa",
+  "description": "Cardápio digital e pedidos via WhatsApp da Arcon Burguer — Na Brasa em Prazeres, Jaboatão dos Guararapes. Brasa e Gelo em perfeita harmonia!",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
