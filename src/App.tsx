@@ -1,17 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { BackgroundLineArt, CheckIcon, CloseIcon } from './components/BrandGraphics';
+import { AdminPortal } from './components/AdminPortal';
+import { BackgroundLineArt, CheckIcon } from './components/BrandGraphics';
 import { BurgerModal } from './components/BurgerModal';
 import { CartDrawer } from './components/CartDrawer';
 import { CategoryRail } from './components/CategoryRail';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingStackAndChat } from './components/FloatingStackAndChat';
 import { Header } from './components/Header';
 import { HeroAndStory } from './components/HeroAndStory';
 import { HoursLocationFooter } from './components/HoursLocationFooter';
+import { IOSInstallSheet } from './components/IOSInstallSheet';
 import { MenuCatalog } from './components/MenuCatalog';
+import { PromotionsBanner } from './components/PromotionsBanner';
+import { PromotionsPage } from './components/PromotionsPage';
 import { SearchOverlay } from './components/SearchOverlay';
 import { SplashScreen } from './components/SplashScreen';
 import { BurgerItem, SimpleMenuItem } from './data/menuData';
+import { usePromotions } from './hooks/usePromotions';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useStoreStatus } from './hooks/useStoreStatus';
 import { useTheme } from './hooks/useTheme';
@@ -20,8 +25,14 @@ import {
   CartItem,
   getCartCount,
 } from './utils/catalogLogic';
+import { AppViewMode, resolveAppViewMode } from './utils/pwaLogic';
 
 const CART_STORAGE_KEY = 'arcon-burguer-cart-v1';
+
+function readInitialViewMode(): AppViewMode {
+  if (typeof window === 'undefined') return 'menu';
+  return resolveAppViewMode(window.location.search, window.location.hash);
+}
 
 function readInitialCart(): CartItem[] {
   try {
@@ -35,11 +46,23 @@ function readInitialCart(): CartItem[] {
   return [];
 }
 
-export default function App() {
+function AppContent() {
   const { theme, toggleTheme } = useTheme();
   const status = useStoreStatus(30_000);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const {
+    firestorePromotions,
+    activePromotions,
+    loading: loadingPromotions,
+    nowTick,
+    createPromocao,
+    updatePromocao,
+    togglePromocaoAtiva,
+    deletePromocao,
+    seedDefaultPromotions,
+  } = usePromotions();
 
+  const [viewMode, setViewMode] = useState<AppViewMode>(readInitialViewMode);
   const [cart, setCart] = useState<CartItem[]>(readInitialCart);
   const [searchOpen, setSearchOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -57,7 +80,17 @@ export default function App() {
   }, [cart]);
 
   useEffect(() => {
+    const syncRoute = () => {
+      const next = resolveAppViewMode(window.location.search, window.location.hash);
+      if (next !== 'menu') {
+        setViewMode(next);
+      }
+    };
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
     return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
@@ -145,6 +178,22 @@ export default function App() {
   }, []);
   const handleCloseBurger = useCallback(() => setActiveBurger(null), []);
   const handleShowIOSGuide = useCallback(() => setShowIOSGuide(true), []);
+  const handleCloseIOSGuide = useCallback(() => setShowIOSGuide(false), []);
+
+  const handleOpenAllPromotions = useCallback(() => {
+    setViewMode('promotions');
+  }, []);
+
+  const handleOpenAdmin = useCallback(() => {
+    setViewMode('admin');
+  }, []);
+
+  const handleBackToMenu = useCallback(() => {
+    setViewMode('menu');
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+  }, []);
 
   const cartCount = useMemo(() => getCartCount(cart), [cart]);
 
@@ -154,53 +203,93 @@ export default function App() {
         theme === 'dark' ? 'bg-brasa-gelo-dark' : 'bg-brasa-gelo-light'
       }`}
     >
-      {/* 1.5s Splash Screen */}
-      <SplashScreen />
+      {/* 1.5s Splash Screen (skipped when entering admin directly) */}
+      {viewMode !== 'admin' && <SplashScreen />}
 
       {/* Subtle inline SVG vector line-art background */}
       <BackgroundLineArt />
 
-      {/* Fixed Header with 2px Reading Progress Bar */}
-      <Header
-        status={status}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        isInstallable={isInstallable}
-        isIOS={isIOS}
-        isInstalled={isInstalled}
-        onInstallApp={install}
-        onShowIOSGuide={handleShowIOSGuide}
-      />
-
-      {/* Main Content */}
-      <main>
-        <HeroAndStory status={status} />
-
-        <MenuCatalog
-          onOpenSearch={handleOpenSearch}
-          onSelectBurger={handleSelectBurger}
-          onQuickAddSimple={handleQuickAddSimple}
-        />
-
-        <HoursLocationFooter
+      {/* Main Header (kept intact for storefront and promotions views) */}
+      {viewMode !== 'admin' && (
+        <Header
           status={status}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           isInstallable={isInstallable}
           isIOS={isIOS}
           isInstalled={isInstalled}
           onInstallApp={install}
           onShowIOSGuide={handleShowIOSGuide}
         />
-      </main>
+      )}
 
-      {/* Isolated Vertical CategoryRail with ScrollSpy */}
-      <CategoryRail />
+      {/* Active View */}
+      {viewMode === 'admin' ? (
+        <main>
+          <AdminPortal
+            firestorePromotions={firestorePromotions}
+            loadingPromotions={loadingPromotions}
+            nowTick={nowTick}
+            isInstallable={isInstallable}
+            isIOS={isIOS}
+            isInstalled={isInstalled}
+            onInstallApp={install}
+            onShowIOSGuide={handleShowIOSGuide}
+            onBackToSite={handleBackToMenu}
+            onCreatePromocao={createPromocao}
+            onUpdatePromocao={updatePromocao}
+            onTogglePromocao={togglePromocaoAtiva}
+            onDeletePromocao={deletePromocao}
+            onSeedDefaults={seedDefaultPromotions}
+            onNotify={showToast}
+          />
+        </main>
+      ) : viewMode === 'promotions' ? (
+        <main>
+          <PromotionsPage
+            promotions={activePromotions}
+            onBackToMenu={handleBackToMenu}
+          />
+        </main>
+      ) : (
+        <main>
+          <HeroAndStory status={status} />
+
+          {/* Floating Promotions Carousel right above MenuCatalog */}
+          <PromotionsBanner
+            promotions={activePromotions}
+            onOpenAllPromotions={handleOpenAllPromotions}
+          />
+
+          <MenuCatalog
+            onOpenSearch={handleOpenSearch}
+            onSelectBurger={handleSelectBurger}
+            onQuickAddSimple={handleQuickAddSimple}
+          />
+
+          <HoursLocationFooter
+            status={status}
+            isInstallable={isInstallable}
+            isIOS={isIOS}
+            isInstalled={isInstalled}
+            onInstallApp={install}
+            onShowIOSGuide={handleShowIOSGuide}
+            onOpenAdmin={handleOpenAdmin}
+          />
+        </main>
+      )}
+
+      {/* Isolated Vertical CategoryRail with ScrollSpy (menu view only) */}
+      {viewMode === 'menu' && <CategoryRail />}
 
       {/* Right Floating Vertical Stack: Bag + AI Agent + WhatsApp */}
-      <FloatingStackAndChat
-        cartCount={cartCount}
-        status={status}
-        onOpenCart={handleOpenCart}
-      />
+      {viewMode !== 'admin' && (
+        <FloatingStackAndChat
+          cartCount={cartCount}
+          status={status}
+          onOpenCart={handleOpenCart}
+        />
+      )}
 
       {/* Fullscreen Portal Search Overlay */}
       <SearchOverlay
@@ -227,68 +316,28 @@ export default function App() {
         onClearCart={handleClearCart}
       />
 
-      {/* Brief Added-to-Bag Feedback Toast */}
+      {/* Brief Feedback Toast */}
       {toastMessage && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-[65] max-w-[calc(100vw-6rem)] rounded-full border border-emerald-500/40 bg-slate-900/95 text-white px-4 py-2 text-xs sm:text-sm font-semibold shadow-xl flex items-center gap-2 pointer-events-none"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-[85] max-w-[calc(100vw-6rem)] rounded-full border border-emerald-500/40 bg-slate-900/95 text-white px-4 py-2 text-xs sm:text-sm font-semibold shadow-xl flex items-center gap-2 pointer-events-none"
         >
           <CheckIcon className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="truncate">{toastMessage}</span>
         </div>
       )}
 
-      {/* iOS Safari Add-to-Home-Screen Guide Modal */}
-      {showIOSGuide &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Instalar no iPhone ou iPad"
-            className="fixed inset-0 z-[80] flex items-center justify-center p-4"
-          >
-            <div
-              onClick={() => setShowIOSGuide(false)}
-              className="fixed inset-0 bg-slate-950/75"
-              aria-hidden="true"
-            />
-            <div className="relative z-10 w-full max-w-sm rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111827] p-5 shadow-2xl">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
-                  Instalar no iPhone
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(false)}
-                  aria-label="Fechar guia"
-                  className="w-9 h-9 rounded-lg border border-slate-200 dark:border-white/15 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
-                >
-                  <CloseIcon className="w-4 h-4" />
-                </button>
-              </div>
-              <ol className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-300 list-decimal list-inside">
-                <li>
-                  Toque no botão <strong>Compartilhar</strong> na barra do Safari.
-                </li>
-                <li>
-                  Role para baixo e toque em <strong>Adicionar à Tela de Início</strong>.
-                </li>
-                <li>
-                  Confirme em <strong>Adicionar</strong> para abrir como app.
-                </li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="mt-4 w-full min-h-[44px] rounded-xl bg-[#FF5A00] text-white text-sm font-bold cursor-pointer"
-              >
-                Entendi
-              </button>
-            </div>
-          </div>,
-          document.body
-        )}
+      {/* iOS Safari Add-to-Home-Screen Native Bottom-Sheet */}
+      <IOSInstallSheet isOpen={showIOSGuide} onClose={handleCloseIOSGuide} />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
   );
 }

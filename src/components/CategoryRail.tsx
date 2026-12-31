@@ -24,6 +24,15 @@ export const CategoryRail = memo(function CategoryRail() {
     const container = document.getElementById('catalogo-categorias');
     if (!container) return;
 
+    // Cache section nodes once on mount to avoid per-frame DOM lookups
+    const sections = ORDERED_CATEGORIES.map((id) => ({
+      id,
+      el: document.getElementById(`cat-${id}`),
+    })).filter((item): item is { id: CategoryId; el: HTMLElement } => item.el !== null);
+
+    const bebidasEl = sections.find((s) => s.id === 'bebidas')?.el ?? null;
+    const molhosEl = sections.find((s) => s.id === 'molhos')?.el ?? null;
+
     let rafId = 0;
 
     const updateFromScroll = () => {
@@ -41,17 +50,13 @@ export const CategoryRail = memo(function CategoryRail() {
       const probeY = vh * 0.35;
       let nextActive: CategoryId = ORDERED_CATEGORIES[0];
 
-      for (const id of ORDERED_CATEGORIES) {
-        const el = document.getElementById(`cat-${id}`);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top <= probeY) {
-          nextActive = id;
+      for (let i = 0; i < sections.length; i++) {
+        if (sections[i].el.getBoundingClientRect().top <= probeY) {
+          nextActive = sections[i].id;
         }
       }
 
       // Specific rule so the last category (molhos) never stays stuck on bebidas
-      const molhosEl = document.getElementById('cat-molhos');
-      const bebidasEl = document.getElementById('cat-bebidas');
       if (molhosEl && bebidasEl) {
         const molhosRect = molhosEl.getBoundingClientRect();
         const bebidasRect = bebidasEl.getBoundingClientRect();

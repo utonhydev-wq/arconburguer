@@ -74,22 +74,25 @@ export const HeroAndStory = memo(function HeroAndStory({
             <span>{status.detailedLabel}</span>
           </div>
 
-          {/* Desktop Featured Emblem (hidden on mobile because logo is crisp in Header) */}
-          <div className="hidden md:flex mt-6 mb-3 items-center justify-center">
+          {/* Circular Floating Brand Emblem (visible on mobile & desktop) */}
+          <div
+            data-testid="hero-floating-logo"
+            className="flex items-center justify-center my-4 md:mt-6 md:mb-3"
+          >
             <div className="relative animate-hero-float">
               <div
                 aria-hidden="true"
-                className="absolute -inset-3 rounded-full bg-gradient-to-tr from-[#38BDF8]/25 via-transparent to-[#FF5A00]/25 blur-xl"
+                className="absolute -inset-2.5 md:-inset-3 rounded-full bg-gradient-to-tr from-[#38BDF8]/25 via-transparent to-[#FF5A00]/25 blur-xl"
               />
               <OfficialLogo
-                sizeClass="w-36 h-36 lg:w-40 lg:h-40"
+                sizeClass="w-24 h-24 sm:w-28 sm:h-28 md:w-36 md:h-36 lg:w-40 lg:h-40"
                 className="relative shadow-2xl shadow-black/40 ring-1 ring-white/15"
               />
             </div>
           </div>
 
           {/* Title & Cursive Slogan */}
-          <h1 className="mt-4 md:mt-2 font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC] text-balance leading-[1.05]">
+          <h1 className="mt-1 md:mt-2 font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC] text-balance leading-[1.05]">
             <span className="text-[#0284C7] dark:text-[#38BDF8]">ARCON</span>{' '}
             <span className="text-[#EA580C] dark:text-[#FF5A00]">BURGUER</span>{' '}
             <span className="text-slate-700 dark:text-slate-300 font-bold">— NA BRASA</span>

@@ -1,9 +1,9 @@
 {
-  "id": "/",
-  "name": "Arcon Burguer — Na Brasa",
-  "short_name": "Arcon",
-  "description": "Brasa e Gelo em perfeita harmonia! Cardápio digital e pedidos via WhatsApp da Arcon Burguer em Prazeres, Jaboatão dos Guararapes.",
-  "start_url": "/",
+  "id": "/?admin=1",
+  "name": "Arcon Burguer Admin",
+  "short_name": "Arcon Admin",
+  "description": "Painel administrativo da Arcon Burguer — Na Brasa para gerenciar promoções e cardápio.",
+  "start_url": "/?admin=1",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
@@ -12,16 +12,22 @@
   "lang": "pt-BR",
   "icons": [
     {
-      "src": "/assets/aistudio/arcon_burguer_logo_4k_806b1fdb.png",
+      "src": "/pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/assets/aistudio/arcon_burguer_logo_4k_806b1fdb.png",
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

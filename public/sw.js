@@ -1,8 +1,10 @@
-const CACHE_NAME = 'arcon-burguer-v5';
+const CACHE_NAME = 'arcon-burguer-v9';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
-  '/assets/aistudio/arcon_burguer_logo_4k_806b1fdb.png',
+  '/pwa-192x192.png',
+  '/pwa-512x512.png',
+  '/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -27,8 +29,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
-  // Network-first strategy with cache fallback
+  // Lightweight network-first strategy with cache fallback
   event.respondWith(
     fetch(request)
       .then((response) => {

@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ADICIONAIS,
   BEBIDAS,
@@ -35,9 +35,14 @@ const BurgerCard = memo(function BurgerCard({
   burger: BurgerItem;
   onSelect: (burger: BurgerItem) => void;
 }) {
+  const handleSelectClick = useCallback(() => {
+    onSelect(burger);
+  }, [onSelect, burger]);
+
   return (
     <article
-      className={`catalog-card-opt relative rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#111827] card-brasa-gelo p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-[#FF5A00]/40 dark:hover:border-[#FF5A00]/45 transition-colors ${
+      data-reveal-card="true"
+      className={`catalog-reveal-item relative rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#111827] card-brasa-gelo p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-[#FF5A00]/40 dark:hover:border-[#FF5A00]/45 transition-[border-color,opacity,transform] duration-200 ease-out ${
         burger.featuredFullWidth ? 'md:col-span-2' : ''
       }`}
     >
@@ -76,9 +81,9 @@ const BurgerCard = memo(function BurgerCard({
 
         <button
           type="button"
-          onClick={() => onSelect(burger)}
+          onClick={handleSelectClick}
           aria-label={`Adicionar ${burger.name} ao pedido`}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center gap-1.5 shadow-sm shadow-[#FF5A00]/20 transition-colors cursor-pointer whitespace-nowrap"
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center gap-1.5 shadow-sm shadow-[#FF5A00]/20 transition-[background-color,transform] duration-150 ease-out cursor-pointer whitespace-nowrap"
         >
           <PlusIcon className="w-4 h-4" />
           <span>Adicionar</span>
@@ -101,6 +106,10 @@ const SimpleListRow = memo(function SimpleListRow({
   const activeVariant = item.variants ? item.variants[selectedVariantIdx] : undefined;
   const activePrice = activeVariant ? activeVariant.price : item.price;
 
+  const handleQuickAddClick = useCallback(() => {
+    onQuickAdd(item, activeVariant?.label, activePrice);
+  }, [onQuickAdd, item, activeVariant?.label, activePrice]);
+
   const btnClasses =
     accent === 'blue'
       ? 'bg-[#0EA5E9] hover:bg-[#0284C7] text-white shadow-[#0EA5E9]/20'
@@ -109,7 +118,7 @@ const SimpleListRow = memo(function SimpleListRow({
       : 'bg-[#FF5A00] hover:bg-[#EA580C] text-white shadow-[#FF5A00]/20';
 
   return (
-    <div className="catalog-card-opt flex items-center justify-between gap-2.5 py-2.5 sm:py-3 border-b border-slate-200/70 dark:border-white/[0.06] last:border-b-0 min-w-0">
+    <div className="flex items-center justify-between gap-2.5 py-2.5 sm:py-3 border-b border-slate-200/70 dark:border-white/[0.06] last:border-b-0 min-w-0">
       <div className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
         <span className="text-sm sm:text-base font-medium text-slate-800 dark:text-slate-100 truncate">
           {item.name}
@@ -131,7 +140,7 @@ const SimpleListRow = memo(function SimpleListRow({
                   onClick={() => setSelectedVariantIdx(idx)}
                   aria-pressed={active}
                   aria-label={`${item.name} tamanho ${variant.label} (${formatBRL(variant.price)})`}
-                  className={`min-w-[32px] h-7 px-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  className={`min-w-[32px] h-7 px-2 rounded-md text-xs font-bold transition-[background-color,color] duration-150 ease-out cursor-pointer ${
                     active
                       ? 'bg-[#FF5A00] text-white'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -158,13 +167,11 @@ const SimpleListRow = memo(function SimpleListRow({
 
         <button
           type="button"
-          onClick={() =>
-            onQuickAdd(item, activeVariant?.label, activePrice)
-          }
+          onClick={handleQuickAddClick}
           aria-label={`Adicionar ${item.name}${
             activeVariant ? ` tamanho ${activeVariant.label}` : ''
           } à sacola`}
-          className={`w-11 h-11 rounded-xl inline-flex items-center justify-center shadow-sm active:scale-95 transition-colors cursor-pointer shrink-0 ${btnClasses}`}
+          className={`w-11 h-11 rounded-xl inline-flex items-center justify-center shadow-sm active:scale-95 transition-[background-color,transform] duration-150 ease-out cursor-pointer shrink-0 ${btnClasses}`}
         >
           <PlusIcon className="w-5 h-5" />
         </button>
@@ -178,6 +185,57 @@ export const MenuCatalog = memo(function MenuCatalog({
   onSelectBurger,
   onQuickAddSimple,
 }: MenuCatalogProps) {
+  const catalogRef = useRef<HTMLDivElement | null>(null);
+
+  // Lightweight IntersectionObserver Scroll Reveal with immediate unobserve (no permanent will-change)
+  useEffect(() => {
+    const root = catalogRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-reveal-card="true"]'));
+    if (cards.length === 0) return;
+
+    const vh = window.innerHeight || 800;
+    const toObserve: HTMLElement[] = [];
+
+    for (const card of cards) {
+      const rect = card.getBoundingClientRect();
+      // Only animate cards strictly below the current viewport fold
+      if (rect.top > vh * 0.96) {
+        card.classList.add('catalog-reveal-pending');
+        toObserve.push(card);
+      }
+    }
+
+    if (toObserve.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const currentVh = window.innerHeight || 800;
+        for (const entry of entries) {
+          if (entry.isIntersecting || entry.boundingClientRect.top <= currentVh) {
+            const el = entry.target as HTMLElement;
+            el.classList.remove('catalog-reveal-pending');
+            el.classList.add('catalog-reveal-visible');
+            observer.unobserve(el);
+          }
+        }
+      },
+      { rootMargin: '0px 0px 80px 0px', threshold: 0.01 }
+    );
+
+    for (const el of toObserve) {
+      observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <section
       id="catalogo"
@@ -201,7 +259,7 @@ export const MenuCatalog = memo(function MenuCatalog({
               type="button"
               onClick={onOpenSearch}
               aria-label="Buscar no cardápio"
-              className="w-11 h-11 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111827] hover:border-[#38BDF8] text-slate-700 dark:text-slate-100 inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              className="w-11 h-11 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111827] hover:border-[#38BDF8] text-slate-700 dark:text-slate-100 inline-flex items-center justify-center shrink-0 transition-[border-color,color] duration-150 ease-out cursor-pointer"
             >
               <SearchIcon className="w-5 h-5" />
             </button>
@@ -224,9 +282,10 @@ export const MenuCatalog = memo(function MenuCatalog({
         {/* #catalogo-categorias wraps strictly the 4 product blocks (HAMBÚRGUERES .. MOLHOS & ADICIONAIS) */}
         <div
           id="catalogo-categorias"
+          ref={catalogRef}
           className="mt-8 flex flex-col gap-12 sm:gap-14 min-w-0 pr-6 sm:pr-7 md:pr-36 xl:pr-0"
         >
-          {/* 1. HAMBÚRGUERES */}
+          {/* 1. HAMBÚRGUERES (eager first catalog block for instant smooth entry) */}
           <section id="cat-hamburgueres" className="w-full scroll-mt-24">
             <div className="mb-6">
               <SectionRibbon title="HAMBÚRGUERES" variant="orange" />
@@ -259,8 +318,11 @@ export const MenuCatalog = memo(function MenuCatalog({
             </div>
           </section>
 
-          {/* 2. PORÇÕES */}
-          <section id="cat-porcoes" className="w-full scroll-mt-24">
+          {/* 2. PORÇÕES (below-the-fold lazy rendering via content-visibility: auto) */}
+          <section
+            id="cat-porcoes"
+            className="w-full scroll-mt-24 catalog-section-lazy"
+          >
             <div className="mb-5">
               <SectionRibbon title="PORÇÕES" variant="orange" />
             </div>
@@ -276,8 +338,11 @@ export const MenuCatalog = memo(function MenuCatalog({
             </div>
           </section>
 
-          {/* 3. BEBIDAS */}
-          <section id="cat-bebidas" className="w-full scroll-mt-24">
+          {/* 3. BEBIDAS (below-the-fold lazy rendering via content-visibility: auto) */}
+          <section
+            id="cat-bebidas"
+            className="w-full scroll-mt-24 catalog-section-lazy"
+          >
             <div className="mb-5">
               <SectionRibbon title="BEBIDAS" variant="blue" />
             </div>
@@ -293,8 +358,11 @@ export const MenuCatalog = memo(function MenuCatalog({
             </div>
           </section>
 
-          {/* 4. MOLHOS & ADICIONAIS */}
-          <section id="cat-molhos" className="w-full scroll-mt-24">
+          {/* 4. MOLHOS & ADICIONAIS (below-the-fold lazy rendering via content-visibility: auto) */}
+          <section
+            id="cat-molhos"
+            className="w-full scroll-mt-24 catalog-section-lazy"
+          >
             <div className="mb-3">
               <SectionRibbon title="MOLHOS & ADICIONAIS" variant="silver" />
             </div>

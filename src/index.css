@@ -43,10 +43,26 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Catalog card performance optimization */
-.catalog-card-opt {
+/* Smart below-the-fold category rendering (prevents initial scroll hitch) */
+.catalog-section-lazy {
   content-visibility: auto;
-  contain-intrinsic-size: 1px 160px;
+  contain-intrinsic-size: auto 520px;
+}
+
+/* Lightweight GPU-only scroll reveal (no permanent will-change) */
+.catalog-reveal-item {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.catalog-reveal-pending {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+}
+
+.catalog-reveal-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
 /* Subtle custom scrollbars — thin 5px, transparent track, no arrows */
@@ -110,12 +126,12 @@ html:not(.dark) .card-brasa-gelo {
     transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(0, -6px, 0);
+    transform: translate3d(0, -4px, 0);
   }
 }
 
 .animate-hero-float {
-  animation: hero-float 4.8s ease-in-out infinite;
+  animation: hero-float 5s ease-in-out infinite;
   will-change: transform;
 }
 
@@ -155,6 +171,30 @@ html:not(.dark) .card-brasa-gelo {
   will-change: transform, opacity;
 }
 
+/* Subtle diagonal GPU-only shimmer for Promotions CTA button */
+@keyframes promo-cta-shimmer {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.75;
+  }
+  46% {
+    transform: translate3d(340%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(340%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.animate-promo-shimmer {
+  animation: promo-cta-shimmer 4.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
 /* Modal & Sheet GPU transitions */
 .sheet-panel-enter {
   transition: transform 150ms cubic-bezier(0.32, 0.72, 0, 1), opacity 110ms ease-out;
@@ -166,10 +206,15 @@ html:not(.dark) .card-brasa-gelo {
   }
   .animate-hero-float,
   .animate-wa-ring,
-  .animate-status-dot {
+  .animate-status-dot,
+  .animate-promo-shimmer {
     animation: none !important;
   }
-  .sheet-panel-enter {
+  .animate-promo-shimmer {
+    opacity: 0 !important;
+  }
+  .sheet-panel-enter,
+  .catalog-reveal-item {
     transition-duration: 1ms !important;
   }
 }

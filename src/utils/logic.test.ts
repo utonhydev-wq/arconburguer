@@ -11,6 +11,43 @@ import {
   validateCheckoutForm,
 } from './catalogLogic';
 import { generateAssistantReply } from './assistantLogic';
+import {
+  buildPromotionWhatsAppUrl,
+  computeProportionalSize,
+  DEFAULT_PROMOTIONS,
+  estimateDataUrlBytes,
+  formatBrasiliaDateBR,
+  formatFileSizeKB,
+  getVisiblePromotions,
+  IMAGE_COMPRESSION_CONFIG,
+  isLikelyImageFile,
+  isPromotionActiveNow,
+  parseBRLInput,
+  Promotion,
+  validatePromotionDraft,
+} from './promotionsLogic';
+import {
+  CLIENT_EXTRACTION_TIMEOUT_MS,
+  EXTRACTION_MODELS,
+  normalizeExtractedPrice,
+  parseAndNormalizeExtractedPromo,
+  parseDataUrlImage,
+  PROMO_EXTRACTION_ERROR_MESSAGE,
+  SERVER_EXTRACTION_TIMEOUT_MS,
+  validateExtractionRequestBody,
+} from './promoExtraction';
+import extrairPromocaoHandler from '../../api/extrair-promocao';
+import {
+  computePWABannerDismissUntil,
+  isIOSUserAgent,
+  isPWABannerDismissed,
+  isStandaloneDisplayMode,
+  PWA_BANNER_DELAY_MS,
+  PWA_BANNER_DISMISS_DAYS,
+  resolveAppViewMode,
+} from './pwaLogic';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // Helper: create Date from Sao Paulo wall-clock time (UTC-3 year-round since Brazil abolished DST)
 function spDate(isoLocal: string): Date {
@@ -166,3 +203,330 @@ test('assistantLogic: answers live hours, pressure scale, and honest delivery fe
   const feeReply = generateAssistantReply('Qual o valor da taxa de entrega?');
   assert.match(feeReply.text, /confirmada no WhatsApp conforme o seu endereço/i);
 });
+
+test('promotionsLogic: Brasilia schedule filtering hides paused, upcoming, and expired promos', () => {
+  const now = spDate('2026-12-30T19:00:00');
+  const sample: Promotion[] = [
+    ...DEFAULT_PROMOTIONS,
+    {
+      id: 'paused-1',
+      titulo: 'Pausada',
+      descricao: 'Nao aparece',
+      precoOriginal: null,
+      precoPromocional: 10,
+      imagemUrl: '/assets/aistudio/image_c97aea4e.png',
+      ativa: false,
+      agendada: false,
+      dataInicio: null,
+      dataFim: null,
+      ordem: 3,
+    },
+    {
+      id: 'sched-active',
+      titulo: 'Agendada Ativa',
+      descricao: 'Dentro da janela',
+      precoOriginal: 30,
+      precoPromocional: 19.9,
+      imagemUrl: '/assets/aistudio/image_c97aea4e.png',
+      ativa: true,
+      agendada: true,
+      dataInicio: '2026-12-30T18:00',
+      dataFim: '2026-12-30T22:30',
+      ordem: 0,
+    },
+    {
+      id: 'sched-upcoming',
+      titulo: 'Agendada Futura',
+      descricao: 'Ainda nao comecou',
+      precoOriginal: null,
+      precoPromocional: 15,
+      imagemUrl: '/assets/aistudio/image_1c962098.png',
+      ativa: true,
+      agendada: true,
+      dataInicio: '2026-12-31T18:00',
+      dataFim: '2027-01-01T23:00',
+      ordem: 4,
+    },
+    {
+      id: 'sched-expired',
+      titulo: 'Agendada Expirada',
+      descricao: 'Ja passou',
+      precoOriginal: null,
+      precoPromocional: 15,
+      imagemUrl: '/assets/aistudio/image_1c962098.png',
+      ativa: true,
+      agendada: true,
+      dataInicio: '2026-12-28T18:00',
+      dataFim: '2026-12-30T18:30',
+      ordem: 5,
+    },
+  ];
+
+  assert.equal(isPromotionActiveNow(sample[2], now), false);
+  assert.equal(isPromotionActiveNow(sample[3], now), true);
+  assert.equal(isPromotionActiveNow(sample[4], now), false);
+  assert.equal(isPromotionActiveNow(sample[5], now), false);
+
+  const visible = getVisiblePromotions(sample, now);
+  assert.deepEqual(
+    visible.map((p) => p.id),
+    ['sched-active', 'promo-fim-de-ano', 'promo-15-reais']
+  );
+});
+
+test('promotionsLogic: DD/MM/YYYY formatting, BRL parsing, draft validation, and WhatsApp URL', () => {
+  assert.equal(formatBrasiliaDateBR('2026-12-31T18:30', false), '31/12/2026');
+  assert.equal(formatBrasiliaDateBR('2026-12-31T18:30', true), '31/12/2026 às 18:30');
+
+  assert.equal(parseBRLInput('20,00'), 20);
+  assert.equal(parseBRLInput('R$ 15,50'), 15.5);
+  assert.equal(parseBRLInput(''), null);
+
+  const invalid = validatePromotionDraft({
+    titulo: 'A',
+    descricao: 'Curto demais',
+    precoOriginalText: '32,00',
+    precoPromocionalText: '0',
+    imagemUrl: '',
+    ativa: true,
+    agendada: false,
+    dataInicio: '',
+    dataFim: '',
+    ordemText: '1',
+  });
+  assert.equal(invalid.valid, false);
+
+  const valid = validatePromotionDraft({
+    titulo: 'Promoção de Fim de Ano',
+    descricao: 'Rei das Curvas e Vácuo',
+    precoOriginalText: '32,00',
+    precoPromocionalText: '20,00',
+    imagemUrl: '/assets/aistudio/image_c97aea4e.png',
+    ativa: true,
+    agendada: true,
+    dataInicio: '2026-12-30T18:00',
+    dataFim: '2026-12-31T23:00',
+    ordemText: '1',
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.payload?.precoOriginal, 32);
+  assert.equal(valid.payload?.precoPromocional, 20);
+
+  const waUrl = buildPromotionWhatsAppUrl(DEFAULT_PROMOTIONS[0]);
+  assert.match(waUrl, /^https:\/\/wa\.me\/558195394367\?text=/);
+  assert.match(decodeURIComponent(waUrl), /Promoção de Fim de Ano/);
+});
+
+test('promotionsLogic: image compression config, file validation, and 900px proportional scaling', () => {
+  assert.equal(IMAGE_COMPRESSION_CONFIG.MAX_DIMENSION, 900);
+  assert.equal(IMAGE_COMPRESSION_CONFIG.INITIAL_QUALITY, 0.78);
+  assert.equal(IMAGE_COMPRESSION_CONFIG.MAX_BYTES, 220 * 1024);
+
+  // Valid images (standard MIME + mobile photo without MIME)
+  assert.equal(isLikelyImageFile({ type: 'image/jpeg', name: 'foto.jpg', size: 120000 }), true);
+  assert.equal(isLikelyImageFile({ type: 'image/webp', name: 'banner.webp', size: 50000 }), true);
+  assert.equal(isLikelyImageFile({ type: '', name: 'IMG_2026.HEIC', size: 800000 }), true);
+
+  // Invalid files (non-image MIME, non-image extension, empty file)
+  assert.equal(isLikelyImageFile({ type: 'application/pdf', name: 'cardapio.pdf', size: 50000 }), false);
+  assert.equal(isLikelyImageFile({ type: 'text/plain', name: 'notas.txt', size: 100 }), false);
+  assert.equal(isLikelyImageFile({ type: '', name: 'script.js', size: 500 }), false);
+  assert.equal(isLikelyImageFile({ type: 'image/png', name: 'vazio.png', size: 0 }), false);
+
+  // Landscape 4000x3000 -> 900x675
+  assert.deepEqual(computeProportionalSize(4000, 3000), { width: 900, height: 675 });
+  // Portrait 2400x3200 -> 675x900
+  assert.deepEqual(computeProportionalSize(2400, 3200), { width: 675, height: 900 });
+  // Already smaller than 900px -> never upscaled
+  assert.deepEqual(computeProportionalSize(640, 480), { width: 640, height: 480 });
+
+  assert.equal(estimateDataUrlBytes('data:image/webp;base64,AAAA'), 27);
+  assert.equal(formatFileSizeKB(153600), '150 KB');
+});
+
+test('promoExtraction: models, timeouts, request validation, and JSON price normalization', () => {
+  assert.deepEqual(EXTRACTION_MODELS, ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+  assert.equal(SERVER_EXTRACTION_TIMEOUT_MS, 30_000);
+  assert.equal(CLIENT_EXTRACTION_TIMEOUT_MS, 35_000);
+
+  // Data URL parsing
+  const parsed = parseDataUrlImage('data:image/webp;base64,UklGRh4AAABXRUJQ');
+  assert.deepEqual(parsed, {
+    imageBase64: 'UklGRh4AAABXRUJQ',
+    mimeType: 'image/webp',
+  });
+  assert.equal(parseDataUrlImage('https://example.com/foto.png'), null);
+  assert.equal(parseDataUrlImage('data:application/pdf;base64,AAAA'), null);
+
+  // Request validation accepts valid compressed payload and strips extra/PII fields
+  const validReq = validateExtractionRequestBody({
+    imageBase64: 'UklGRh4AAABXRUJQ',
+    mimeType: 'image/webp',
+    adminEmail: 'secret@arcon.com',
+    uid: '12345',
+  });
+  assert.equal(validReq.valid, true);
+  if (validReq.valid) {
+    assert.deepEqual(Object.keys(validReq).sort(), ['imageBase64', 'mimeType', 'valid']);
+    assert.equal(validReq.mimeType, 'image/webp');
+  }
+
+  // Rejects unsupported mime, malformed base64, and oversized payloads
+  assert.equal(
+    validateExtractionRequestBody({ imageBase64: 'AAAA', mimeType: 'application/pdf' }).valid,
+    false
+  );
+  assert.equal(
+    validateExtractionRequestBody({ imageBase64: 'not*valid*base64!', mimeType: 'image/jpeg' }).valid,
+    false
+  );
+  assert.equal(
+    validateExtractionRequestBody({ imageBase64: 'A'.repeat(500_000), mimeType: 'image/jpeg' }).valid,
+    false
+  );
+
+  // Price normalization
+  assert.equal(normalizeExtractedPrice('R$ 32,00'), '32,00');
+  assert.equal(normalizeExtractedPrice('20.00'), '20,00');
+  assert.equal(normalizeExtractedPrice(15), '15,00');
+  assert.equal(normalizeExtractedPrice(''), '');
+  assert.equal(normalizeExtractedPrice('Grátis'), '');
+  assert.equal(normalizeExtractedPrice(0), '');
+
+  // Clean JSON & markdown-fenced JSON parsing
+  const fromJson = parseAndNormalizeExtractedPromo(
+    '```json\n{"titulo":"PROMOÇÃO DE FIM DE ANO","descricao":"Rei das Curvas e Vácuo","precoDe":"R$ 32,00","precoPor":"20,00"}\n```'
+  );
+  assert.deepEqual(fromJson, {
+    titulo: 'PROMOÇÃO DE FIM DE ANO',
+    descricao: 'Rei das Curvas e Vácuo',
+    precoDe: '32,00',
+    precoPor: '20,00',
+  });
+
+  // Single-price promo (empty precoDe)
+  const singlePrice = parseAndNormalizeExtractedPromo(
+    '{"titulo":"Promoção R$ 15,00","descricao":"R-410, R-134b e R-32","precoDe":"","precoPor":"15"}'
+  );
+  assert.deepEqual(singlePrice, {
+    titulo: 'Promoção R$ 15,00',
+    descricao: 'R-410, R-134b e R-32',
+    precoDe: '',
+    precoPor: '15,00',
+  });
+
+  assert.equal(parseAndNormalizeExtractedPromo('texto sem json'), null);
+});
+
+test('api/extrair-promocao: enforces POST, handles missing GEMINI_API_KEY, and validates body', async () => {
+  const createMockRes = () => {
+    let statusCode = 200;
+    let jsonBody: unknown = null;
+    const headers: Record<string, string> = {};
+    return {
+      res: {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(payload: unknown) {
+          jsonBody = payload;
+        },
+        setHeader(name: string, value: string) {
+          headers[name.toLowerCase()] = value;
+        },
+      },
+      getStatus: () => statusCode,
+      getBody: () => jsonBody as Record<string, unknown>,
+      getHeaders: () => headers,
+    };
+  };
+
+  // Rejects non-POST
+  const getMock = createMockRes();
+  await extrairPromocaoHandler({ method: 'GET' }, getMock.res);
+  assert.equal(getMock.getStatus(), 405);
+
+  // Handles missing GEMINI_API_KEY gracefully with Portuguese message
+  const prevKey = process.env.GEMINI_API_KEY;
+  try {
+    delete process.env.GEMINI_API_KEY;
+    const noKeyMock = createMockRes();
+    await extrairPromocaoHandler(
+      { method: 'POST', body: { imageBase64: 'AAAA', mimeType: 'image/webp' } },
+      noKeyMock.res
+    );
+    assert.equal(noKeyMock.getStatus(), 503);
+    assert.equal(noKeyMock.getBody().error, PROMO_EXTRACTION_ERROR_MESSAGE);
+
+    // Validates bad payload even when key is present
+    process.env.GEMINI_API_KEY = 'test-placeholder';
+    const badBodyMock = createMockRes();
+    await extrairPromocaoHandler(
+      { method: 'POST', body: { imageBase64: 'AAAA', mimeType: 'text/plain' } },
+      badBodyMock.res
+    );
+    assert.equal(badBodyMock.getStatus(), 400);
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+  }
+});
+
+test('pwaLogic: /?admin=1 routing, iOS & standalone detection, 7-day dismissal, and manifest compliance', () => {
+  // Direct Admin entry routes
+  assert.equal(resolveAppViewMode('?admin=1', ''), 'admin');
+  assert.equal(resolveAppViewMode('', '#admin'), 'admin');
+  assert.equal(resolveAppViewMode('?view=admin', ''), 'admin');
+  assert.equal(resolveAppViewMode('', '#promocoes-todas'), 'promotions');
+  assert.equal(resolveAppViewMode('', ''), 'menu');
+
+  // iOS detection
+  assert.equal(
+    isIOSUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'),
+    true
+  );
+  assert.equal(
+    isIOSUserAgent('Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15'),
+    true
+  );
+  assert.equal(
+    isIOSUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 5),
+    true
+  );
+  assert.equal(
+    isIOSUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0', 'Linux armv8l', 5),
+    false
+  );
+
+  // Standalone display mode detection
+  assert.equal(isStandaloneDisplayMode(true, false), true);
+  assert.equal(isStandaloneDisplayMode(false, true), true);
+  assert.equal(isStandaloneDisplayMode(false, false), false);
+
+  // 2.5s delay & 7-day dismissal persistence
+  assert.equal(PWA_BANNER_DELAY_MS, 2500);
+  assert.equal(PWA_BANNER_DISMISS_DAYS, 7);
+  const now = 1_767_200_000_000;
+  const until = computePWABannerDismissUntil(now, 7);
+  assert.equal(until - now, 7 * 24 * 60 * 60 * 1000);
+  assert.equal(isPWABannerDismissed(String(until), now + 1000), true);
+  assert.equal(isPWABannerDismissed(String(until), until + 1), false);
+  assert.equal(isPWABannerDismissed(null, now), false);
+
+  // Manifest integrity check
+  const manifestPath = path.resolve(process.cwd(), 'public/manifest.webmanifest');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.name, 'Arcon Burguer Admin');
+  assert.equal(manifest.short_name, 'Arcon Admin');
+  assert.equal(manifest.start_url, '/?admin=1');
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.background_color, '#090E1A');
+  assert.equal(manifest.theme_color, '#090E1A');
+  assert.ok(manifest.icons.some((i: { sizes: string }) => i.sizes === '192x192'));
+  assert.ok(manifest.icons.some((i: { sizes: string }) => i.sizes === '512x512'));
+});
+
+
+
+

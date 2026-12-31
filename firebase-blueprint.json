@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "Promocao": {
+      "title": "Promocao",
+      "description": "Promocao exibida no carrossel flutuante e na aba dedicada de promocoes da Arcon Burguer.",
+      "type": "object",
+      "properties": {
+        "titulo": {
+          "type": "string",
+          "description": "Titulo principal da promocao.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "descricao": {
+          "type": "string",
+          "description": "Descricao dos itens e condicoes da promocao.",
+          "maxLength": 500
+        },
+        "precoOriginal": {
+          "type": "number",
+          "description": "Preco original opcional (De) em reais."
+        },
+        "precoPromocional": {
+          "type": "number",
+          "description": "Preco promocional (Por) em reais."
+        },
+        "imagemUrl": {
+          "type": "string",
+          "description": "URL ou imagem comprimida da promocao.",
+          "minLength": 1,
+          "maxLength": 350000
+        },
+        "ativa": {
+          "type": "boolean",
+          "description": "Indica se a promocao esta ativa."
+        },
+        "agendada": {
+          "type": "boolean",
+          "description": "Indica se a promocao respeita janela de agendamento."
+        },
+        "dataInicio": {
+          "type": "string",
+          "description": "Data e hora de inicio no horario de Brasilia (YYYY-MM-DDTHH:mm).",
+          "maxLength": 40
+        },
+        "dataFim": {
+          "type": "string",
+          "description": "Data e hora de termino no horario de Brasilia (YYYY-MM-DDTHH:mm).",
+          "maxLength": 40
+        },
+        "ordem": {
+          "type": "number",
+          "description": "Ordem de exibicao no carrossel e na grade."
+        },
+        "criadoEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na criacao do documento."
+        },
+        "atualizadoEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na ultima atualizacao."
+        }
+      },
+      "required": [
+        "titulo",
+        "descricao",
+        "precoPromocional",
+        "imagemUrl",
+        "ativa",
+        "agendada",
+        "ordem",
+        "criadoEm"
+      ]
+    }
+  },
+  "firestore": {
+    "/promocoes/{promocaoId}": {
+      "schema": {
+        "$ref": "#/entities/Promocao"
+      },
+      "description": "Colecao publica para leitura de promocoes da Arcon Burguer, com escrita restrita a usuarios autenticados no Painel Admin."
+    }
+  }
+}

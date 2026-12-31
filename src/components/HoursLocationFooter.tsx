@@ -18,6 +18,7 @@ interface HoursLocationFooterProps {
   isInstalled: boolean;
   onInstallApp: () => void;
   onShowIOSGuide: () => void;
+  onOpenAdmin: () => void;
 }
 
 export const HoursLocationFooter = memo(function HoursLocationFooter({
@@ -27,6 +28,7 @@ export const HoursLocationFooter = memo(function HoursLocationFooter({
   isInstalled,
   onInstallApp,
   onShowIOSGuide,
+  onOpenAdmin,
 }: HoursLocationFooterProps) {
   return (
     <div className="relative z-10 mt-10 border-t border-slate-200 dark:border-white/10">
@@ -233,6 +235,27 @@ export const HoursLocationFooter = memo(function HoursLocationFooter({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               © {new Date().getFullYear()} {BRAND.shortName} • Prazeres, Jaboatão dos Guararapes
             </p>
+            <button
+              type="button"
+              data-testid="footer-admin-btn"
+              onClick={onOpenAdmin}
+              className="min-h-[44px] px-2.5 text-xs font-medium text-slate-500 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-3.5 h-3.5 shrink-0"
+                aria-hidden="true"
+              >
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+              <span>Área Admin</span>
+            </button>
           </div>
         </footer>
       </div>

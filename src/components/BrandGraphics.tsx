@@ -34,7 +34,8 @@ export const BackgroundLineArt = memo(function BackgroundLineArt() {
   return (
     <div
       aria-hidden="true"
-      className="absolute inset-0 overflow-hidden pointer-events-none select-none"
+      style={{ contain: 'layout paint style' }}
+      className="fixed inset-0 z-0 overflow-hidden pointer-events-none select-none transform-gpu"
     >
       <svg
         className="w-full h-full opacity-[0.06] dark:opacity-[0.06]"

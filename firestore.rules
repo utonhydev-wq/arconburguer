@@ -1,0 +1,122 @@
+rules_version = '2';
+
+// Regras de Segurança Firestore — Projeto: arcon-burguer (banco (default))
+// Leitura pública somente da coleção `promocoes`; escrita restrita a usuários autenticados (request.auth != null).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (
+        data[field] is number && data[field] >= minVal && data[field] <= maxVal
+      );
+    }
+
+    function isOptionalShortString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (
+        data[field] is string && data[field].size() <= maxLen
+      );
+    }
+
+    function isValidPromocao(data) {
+      return data.keys().hasAll([
+          'titulo',
+          'descricao',
+          'precoPromocional',
+          'imagemUrl',
+          'ativa',
+          'agendada',
+          'ordem',
+          'criadoEm'
+        ])
+        && data.keys().hasOnly([
+          'titulo',
+          'descricao',
+          'precoOriginal',
+          'precoPromocional',
+          'imagemUrl',
+          'ativa',
+          'agendada',
+          'dataInicio',
+          'dataFim',
+          'ordem',
+          'criadoEm',
+          'atualizadoEm'
+        ])
+        && data.titulo is string && data.titulo.size() >= 2 && data.titulo.size() <= 120
+        && data.descricao is string && data.descricao.size() <= 500
+        && isOptionalNumber(data, 'precoOriginal', 0, 10000)
+        && data.precoPromocional is number && data.precoPromocional > 0 && data.precoPromocional <= 10000
+        && data.imagemUrl is string && data.imagemUrl.size() >= 1 && data.imagemUrl.size() <= 350000
+        && data.ativa is bool
+        && data.agendada is bool
+        && isOptionalShortString(data, 'dataInicio', 40)
+        && isOptionalShortString(data, 'dataFim', 40)
+        && data.ordem is number && data.ordem >= 0 && data.ordem <= 10000
+        && data.criadoEm is timestamp
+        && (!('atualizadoEm' in data) || data.atualizadoEm == null || data.atualizadoEm is timestamp);
+    }
+
+    function isTogglePromocaoAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['ativa', 'atualizadoEm'])
+        && incoming().atualizadoEm == request.time;
+    }
+
+    function isEditPromocaoAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+          'titulo',
+          'descricao',
+          'precoOriginal',
+          'precoPromocional',
+          'imagemUrl',
+          'ativa',
+          'agendada',
+          'dataInicio',
+          'dataFim',
+          'ordem',
+          'atualizadoEm'
+        ])
+        && incoming().atualizadoEm == request.time;
+    }
+
+    // Public catalog promotions: public read, authenticated admin write
+    match /promocoes/{promocaoId} {
+      allow get: if isValidId(promocaoId);
+      allow list: if true;
+
+      allow create: if isSignedIn()
+        && isValidId(promocaoId)
+        && isValidPromocao(incoming())
+        && incoming().criadoEm == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(promocaoId)
+        && isValidPromocao(incoming())
+        && incoming().criadoEm == existing().criadoEm
+        && (isTogglePromocaoAction() || isEditPromocaoAction());
+
+      allow delete: if isSignedIn()
+        && isValidId(promocaoId);
+    }
+  }
+}
