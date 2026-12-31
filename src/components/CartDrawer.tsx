@@ -13,6 +13,14 @@ import {
   validateCheckoutForm,
 } from '../utils/catalogLogic';
 import {
+  formatBrazilWhatsAppMask,
+  MesaDoc,
+} from '../utils/comandasLogic';
+import {
+  SubmitDeliveryOrderResult,
+  SubmitTableOrderResult,
+} from '../hooks/useComandas';
+import {
   CheckIcon,
   CloseIcon,
   CopyIcon,
@@ -23,10 +31,22 @@ import { CustomSelect, CustomSelectOption } from './CustomSelect';
 interface CartDrawerProps {
   isOpen: boolean;
   items: CartItem[];
+  activeTable?: MesaDoc | null;
   onClose: () => void;
   onUpdateQuantity: (cartKey: string, delta: number) => void;
   onRemoveItem: (cartKey: string) => void;
   onClearCart: () => void;
+  onSubmitTableOrder?: (params: {
+    mesa: MesaDoc;
+    clienteNome: string;
+    cartItems: CartItem[];
+    observacoesGerais: string;
+  }) => Promise<SubmitTableOrderResult>;
+  onTableOrderSubmitted?: (result: SubmitTableOrderResult) => void;
+  onSubmitDeliveryOrder?: (params: {
+    form: CheckoutFormData;
+    cartItems: CartItem[];
+  }) => Promise<SubmitDeliveryOrderResult>;
 }
 
 const PAYMENT_OPTIONS: CustomSelectOption<PaymentMethod>[] = [
@@ -39,23 +59,37 @@ const PAYMENT_OPTIONS: CustomSelectOption<PaymentMethod>[] = [
 export const CartDrawer = memo(function CartDrawer({
   isOpen,
   items,
+  activeTable = null,
   onClose,
   onUpdateQuantity,
   onRemoveItem,
   onClearCart,
+  onSubmitTableOrder,
+  onTableOrderSubmitted,
+  onSubmitDeliveryOrder,
 }: CartDrawerProps) {
   const [step, setStep] = useState<'bag' | 'checkout' | 'sent'>('bag');
   const [form, setForm] = useState<CheckoutFormData>({
     fulfillment: 'delivery',
     customerName: '',
+    customerWhatsapp: '',
     address: '',
     paymentMethod: 'Pix',
     needsChange: false,
     changeFor: '',
   });
+  const [tableCustomerName, setTableCustomerName] = useState('');
+  const [tableGeneralNotes, setTableGeneralNotes] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Partial<Record<keyof CheckoutFormData, string>>>({});
   const [generatedMessage, setGeneratedMessage] = useState('');
   const [whatsappUrl, setWhatsappUrl] = useState('');
+  const [deliveryUpdatedExisting, setDeliveryUpdatedExisting] = useState(false);
+  const [deliveryOrderCode, setDeliveryOrderCode] = useState<string | null>(null);
+  const [tableSentResult, setTableSentResult] = useState<SubmitTableOrderResult | null>(
+    null
+  );
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -89,22 +123,73 @@ export const CartDrawer = memo(function CartDrawer({
 
   const handleChangeForBlur = () => {
     if (form.paymentMethod === 'Dinheiro' && form.needsChange) {
-      const check = validateCheckoutForm(form, subtotal);
+      const check = validateCheckoutForm(form, subtotal, { requireWhatsapp: true });
       setErrors((prev) => ({ ...prev, changeFor: check.errors.changeFor }));
     }
   };
 
-  const handleSubmitCheckout = (e: React.FormEvent) => {
+  const handleSubmitTableCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = validateCheckoutForm(form, subtotal);
+    if (!activeTable || !onSubmitTableOrder || submitting) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const result = await onSubmitTableOrder({
+        mesa: activeTable,
+        clienteNome: tableCustomerName,
+        cartItems: items,
+        observacoesGerais: tableGeneralNotes,
+      });
+      setTableSentResult(result);
+      setTableGeneralNotes('');
+      onTableOrderSubmitted?.(result);
+      onClearCart();
+      setStep('sent');
+    } catch {
+      setSubmitError(
+        'Não foi possível enviar o pedido para a cozinha agora. Verifique sua conexão e tente novamente.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmitCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (activeTable) {
+      await handleSubmitTableCheckout(e);
+      return;
+    }
+
+    const result = validateCheckoutForm(form, subtotal, { requireWhatsapp: true });
     if (!result.valid) {
       setErrors(result.errors);
       return;
     }
 
     setErrors({});
-    const msg = buildWhatsAppOrderMessage(items, form);
+    setSubmitError(null);
+    setSubmitting(true);
+
+    let savedCode: string | undefined;
+    let updatedExisting = false;
+    try {
+      if (onSubmitDeliveryOrder) {
+        const saved = await onSubmitDeliveryOrder({ form, cartItems: items });
+        savedCode = saved.codigo;
+        updatedExisting = saved.updatedExisting;
+      }
+    } catch {
+      // Never block WhatsApp checkout if Firestore rules are pending or offline
+    } finally {
+      setSubmitting(false);
+    }
+
+    const msg = buildWhatsAppOrderMessage(items, form, savedCode);
     const url = buildWhatsAppUrl(msg);
+    setTableSentResult(null);
+    setDeliveryOrderCode(savedCode ?? null);
+    setDeliveryUpdatedExisting(updatedExisting);
     setGeneratedMessage(msg);
     setWhatsappUrl(url);
     setCopied(false);
@@ -188,9 +273,15 @@ export const CartDrawer = memo(function CartDrawer({
             )}
             <h2 className="font-display text-2xl font-extrabold uppercase tracking-wide text-slate-900 dark:text-white truncate">
               {step === 'bag'
-                ? 'Sua Sacola'
+                ? activeTable
+                  ? `Sacola • ${activeTable.nome}`
+                  : 'Sua Sacola'
                 : step === 'checkout'
-                ? 'Finalizar Pedido'
+                ? activeTable
+                  ? `Pedido na ${activeTable.nome}`
+                  : 'Finalizar Pedido'
+                : tableSentResult
+                ? 'Pedido Enviado!'
                 : 'Pedido Pronto!'}
             </h2>
           </div>
@@ -297,15 +388,80 @@ export const CartDrawer = memo(function CartDrawer({
                     </div>
                   ))}
 
-                  <p className="mt-1 rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3.5 py-2.5 text-xs text-slate-700 dark:text-sky-200">
-                    {BRAND.deliveryFeeNotice}
-                  </p>
+                  {activeTable ? (
+                    <p className="mt-1 rounded-xl border border-[#FF5A00]/35 bg-[#FF5A00]/10 px-3.5 py-2.5 text-xs text-slate-800 dark:text-orange-100">
+                      <strong>Atendimento na {activeTable.nome}:</strong> seu pedido será enviado diretamente para a cozinha.
+                    </p>
+                  ) : (
+                    <p className="mt-1 rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3.5 py-2.5 text-xs text-slate-700 dark:text-sky-200">
+                      {BRAND.deliveryFeeNotice}
+                    </p>
+                  )}
                 </div>
               )}
             </>
           )}
 
-          {step === 'checkout' && (
+          {step === 'checkout' && activeTable && (
+            <form
+              id="arcon-checkout-form"
+              onSubmit={handleSubmitCheckout}
+              noValidate
+              className="flex flex-col gap-4"
+            >
+              <div className="rounded-xl border border-[#FF5A00]/40 bg-[#FF5A00]/10 px-4 py-3 text-xs sm:text-sm text-slate-800 dark:text-orange-100">
+                <strong>Origem:</strong> {activeTable.nome}
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                  O pedido entra imediatamente na fila da cozinha. Você terá 5 minutos após o envio para solicitar alterações se precisar.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="table-checkout-name"
+                  className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
+                >
+                  Seu Nome (opcional)
+                </label>
+                <input
+                  id="table-checkout-name"
+                  type="text"
+                  value={tableCustomerName}
+                  onChange={(e) => setTableCustomerName(e.target.value)}
+                  placeholder="Ex.: Ana (para facilitar a entrega na mesa)"
+                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-base sm:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A00]"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="table-checkout-notes"
+                  className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
+                >
+                  Observações Gerais (opcional)
+                </label>
+                <textarea
+                  id="table-checkout-notes"
+                  rows={2}
+                  value={tableGeneralNotes}
+                  onChange={(e) => setTableGeneralNotes(e.target.value)}
+                  placeholder="Ex.: trazer guardanapos extras, enviar bebidas primeiro..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-base sm:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A00]"
+                />
+              </div>
+
+              {submitError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+                >
+                  {submitError}
+                </div>
+              )}
+            </form>
+          )}
+
+          {step === 'checkout' && !activeTable && (
             <form
               id="arcon-checkout-form"
               onSubmit={handleSubmitCheckout}
@@ -373,6 +529,45 @@ export const CartDrawer = memo(function CartDrawer({
                 {errors.customerName && (
                   <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
                     {errors.customerName}
+                  </p>
+                )}
+              </div>
+
+              {/* Mandatory Customer WhatsApp (Anti-duplication & Confirmation) */}
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="checkout-whatsapp"
+                  className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
+                >
+                  Seu WhatsApp (com DDD) *
+                </label>
+                <input
+                  id="checkout-whatsapp"
+                  data-testid="checkout-whatsapp-input"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel"
+                  value={form.customerWhatsapp ?? ''}
+                  onChange={(e) => {
+                    const masked = formatBrazilWhatsAppMask(e.target.value);
+                    setForm((prev) => ({ ...prev, customerWhatsapp: masked }));
+                    if (errors.customerWhatsapp) {
+                      setErrors((prev) => ({ ...prev, customerWhatsapp: undefined }));
+                    }
+                  }}
+                  placeholder="(81) 99999-9999"
+                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-base sm:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A00]"
+                />
+                {errors.customerWhatsapp ? (
+                  <p
+                    data-testid="checkout-whatsapp-error"
+                    className="text-xs font-medium text-rose-600 dark:text-rose-400"
+                  >
+                    {errors.customerWhatsapp}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Usamos seu número para confirmar o pedido e evitar envios duplicados.
                   </p>
                 )}
               </div>
@@ -510,14 +705,55 @@ export const CartDrawer = memo(function CartDrawer({
             </form>
           )}
 
-          {step === 'sent' && (
-            <div className="flex flex-col gap-4">
-              <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-800 dark:text-emerald-200">
-                <p className="font-bold">Pedido formatado com sucesso!</p>
-                <p className="mt-1 text-xs leading-relaxed">
-                  Caso o WhatsApp não tenha aberto automaticamente, toque no botão abaixo ou copie o resumo completo.
+          {step === 'sent' && tableSentResult && (
+            <div className="flex flex-col gap-4 py-2">
+              <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/12 p-5 text-center">
+                <div className="mx-auto w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center">
+                  <CheckIcon className="w-6 h-6" />
+                </div>
+                <p className="mt-3 font-display text-2xl font-extrabold uppercase text-emerald-800 dark:text-emerald-200">
+                  Pedido {tableSentResult.codigo} enviado!
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-white">
+                  {tableSentResult.mesaNome} • {formatBRL(tableSentResult.total)}
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  Seu pedido já entrou na fila da cozinha. Se precisar ajustar algo, use o botão{' '}
+                  <strong>“Solicitar alteração no pedido”</strong> no topo do cardápio nos próximos 5 minutos.
                 </p>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('bag');
+                  onClose();
+                }}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] text-white font-bold text-sm transition-colors cursor-pointer"
+              >
+                Voltar ao Cardápio
+              </button>
+            </div>
+          )}
+
+          {step === 'sent' && !tableSentResult && (
+            <div className="flex flex-col gap-4">
+              <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-800 dark:text-emerald-200">
+                <p className="font-bold">
+                  {deliveryOrderCode
+                    ? `Pedido ${deliveryOrderCode} registrado!`
+                    : 'Pedido formatado com sucesso!'}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed">
+                  Envie a mensagem no WhatsApp abaixo para confirmarmos seu pedido e enviá-lo para a cozinha.
+                </p>
+              </div>
+
+              {deliveryUpdatedExisting && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                  <strong>Pedido atualizado sem duplicar:</strong> já havia um pedido aguardando confirmação para este WhatsApp e atualizamos ele com seus itens atuais.
+                </div>
+              )}
 
               <pre
                 data-testid="whatsapp-order-preview"
@@ -584,20 +820,35 @@ export const CartDrawer = memo(function CartDrawer({
 
             {step === 'bag' ? (
               <button
+                key="bag-continue-btn"
                 type="button"
                 onClick={() => setStep('checkout')}
                 className="w-full min-h-[48px] px-4 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] text-white font-bold text-base shadow-lg shadow-[#FF5A00]/25 transition-colors cursor-pointer"
               >
-                Continuar para Checkout
+                {activeTable ? `Continuar (${activeTable.nome})` : 'Continuar para Checkout'}
+              </button>
+            ) : activeTable ? (
+              <button
+                key="table-submit-btn"
+                type="submit"
+                form="arcon-checkout-form"
+                disabled={submitting}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] disabled:opacity-60 text-white font-bold text-base inline-flex items-center justify-center gap-2 shadow-lg shadow-[#FF5A00]/25 transition-colors cursor-pointer"
+              >
+                <span>
+                  {submitting ? 'Enviando pedido...' : 'Enviar Pedido para a Cozinha'}
+                </span>
               </button>
             ) : (
               <button
+                key="delivery-submit-btn"
                 type="submit"
                 form="arcon-checkout-form"
-                className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-base inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-colors cursor-pointer"
+                disabled={submitting}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-base inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-colors cursor-pointer"
               >
                 <WhatsAppIcon className="w-5 h-5" />
-                <span>Enviar no WhatsApp</span>
+                <span>{submitting ? 'Registrando pedido...' : 'Enviar no WhatsApp'}</span>
               </button>
             )}
           </div>

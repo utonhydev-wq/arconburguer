@@ -42,12 +42,29 @@ import {
   PWA_BANNER_DISMISS_STORAGE_KEY,
 } from '../utils/pwaLogic';
 import {
+  MenuCategoryDoc,
+  MenuCategoryDraft,
+  MenuItemDoc,
+  MenuItemDraft,
+} from '../utils/menuAdminLogic';
+import {
+  countActiveComandasBadge,
+  getPendingEditAlertOrders,
+  MesaDoc,
+  PedidoCozinhaStatus,
+  PedidoDoc,
+  PedidoItem,
+} from '../utils/comandasLogic';
+import { AdminComandasManager } from './AdminComandasManager';
+import { AdminMenuManager } from './AdminMenuManager';
+import {
   CloseIcon,
   DownloadIcon,
   OfficialLogo,
   PlusIcon,
 } from './BrandGraphics';
 import { CustomSelect, CustomSelectOption } from './CustomSelect';
+import { PrintJob } from './PrintTicketPortal';
 
 const AdminBrandLogo = memo(function AdminBrandLogo({
   sizeClass,
@@ -78,9 +95,47 @@ interface AdminPortalProps {
   onUpdatePromocao: (id: string, payload: ValidatedPromotionPayload) => Promise<void>;
   onTogglePromocao: (id: string, nextAtiva: boolean) => Promise<void>;
   onDeletePromocao: (id: string) => Promise<void>;
+  firestoreCategories: MenuCategoryDoc[];
+  firestoreMenuItems: MenuItemDoc[];
+  effectiveCategories: MenuCategoryDoc[];
+  isUsingDefaultCatalog: boolean;
+  loadingMenu: boolean;
+  onImportCurrentMenu: () => Promise<void>;
+  onCreateCategory: (draft: MenuCategoryDraft) => Promise<void>;
+  onUpdateCategory: (id: string, draft: MenuCategoryDraft) => Promise<void>;
+  onReorderCategories: (ordered: MenuCategoryDoc[]) => Promise<void>;
+  onDeleteCategory: (id: string) => Promise<void>;
+  onCreateMenuItem: (draft: MenuItemDraft, categories: MenuCategoryDoc[]) => Promise<void>;
+  onCreateManyMenuItems: (drafts: MenuItemDraft[], categories: MenuCategoryDoc[]) => Promise<void>;
+  onUpdateMenuItem: (id: string, draft: MenuItemDraft, categories: MenuCategoryDoc[]) => Promise<void>;
+  onToggleMenuItemAtivo: (id: string, nextAtivo: boolean) => Promise<void>;
+  onDeleteMenuItem: (id: string) => Promise<void>;
+  effectiveMenuItems: MenuItemDoc[];
+  mesas: MesaDoc[];
+  loadingMesas: boolean;
+  pedidos: PedidoDoc[];
+  loadingPedidos: boolean;
+  onCreateMesa: (customName?: string) => Promise<MesaDoc>;
+  onDeleteMesa: (mesaId: string) => Promise<void>;
+  onJoinMesas: (selectedMesas: MesaDoc[]) => Promise<MesaDoc>;
+  onSeparateCombinedMesa: (combinedMesaId: string) => Promise<void>;
+  onConfirmDeliveryOrder: (pedidoId: string) => Promise<void>;
+  onCancelOrder: (pedidoId: string) => Promise<void>;
+  onAdvanceKitchenStatus: (
+    pedidoId: string,
+    nextStatus: PedidoCozinhaStatus
+  ) => Promise<void>;
+  onUpdateOrderItemsAndResolveEdit: (
+    pedidoId: string,
+    nextItems: PedidoItem[],
+    nextObservacoes: string
+  ) => Promise<void>;
+  onDismissEditAlert: (pedidoId: string) => Promise<void>;
+  onPrintJob: (job: PrintJob) => void;
   onNotify: (message: string) => void;
 }
 
+type AdminSectionTab = 'promocoes' | 'cardapio' | 'comandas';
 type AdminFilter = 'todas' | 'ativas' | 'pausadas' | 'agendadas';
 
 const FILTER_OPTIONS: CustomSelectOption<AdminFilter>[] = [
@@ -120,6 +175,36 @@ export const AdminPortal = memo(function AdminPortal({
   onUpdatePromocao,
   onTogglePromocao,
   onDeletePromocao,
+  firestoreCategories,
+  firestoreMenuItems,
+  effectiveCategories,
+  isUsingDefaultCatalog,
+  loadingMenu,
+  onImportCurrentMenu,
+  onCreateCategory,
+  onUpdateCategory,
+  onReorderCategories,
+  onDeleteCategory,
+  onCreateMenuItem,
+  onCreateManyMenuItems,
+  onUpdateMenuItem,
+  onToggleMenuItemAtivo,
+  onDeleteMenuItem,
+  effectiveMenuItems,
+  mesas,
+  loadingMesas,
+  pedidos,
+  loadingPedidos,
+  onCreateMesa,
+  onDeleteMesa,
+  onJoinMesas,
+  onSeparateCombinedMesa,
+  onConfirmDeliveryOrder,
+  onCancelOrder,
+  onAdvanceKitchenStatus,
+  onUpdateOrderItemsAndResolveEdit,
+  onDismissEditAlert,
+  onPrintJob,
   onNotify,
 }: AdminPortalProps) {
   const [user, setUser] = useState<User | null>(auth.currentUser);
@@ -133,6 +218,7 @@ export const AdminPortal = memo(function AdminPortal({
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Panel State
+  const [activeTab, setActiveTab] = useState<AdminSectionTab>('promocoes');
   const [filter, setFilter] = useState<AdminFilter>('todas');
   const [signingOut, setSigningOut] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -578,6 +664,15 @@ export const AdminPortal = memo(function AdminPortal({
     };
   }, [firestorePromotions, nowTick]);
 
+  const activeComandasCount = useMemo(
+    () => countActiveComandasBadge(pedidos),
+    [pedidos]
+  );
+  const hasComandasEditAlert = useMemo(
+    () => getPendingEditAlertOrders(pedidos).length > 0,
+    [pedidos]
+  );
+
   const filteredPromotions = useMemo(() => {
     return firestorePromotions.filter((promo) => {
       const state = getPromotionScheduleState(promo, nowTick);
@@ -614,7 +709,7 @@ export const AdminPortal = memo(function AdminPortal({
               Área Admin
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Entre com seu e-mail e senha para gerenciar as promoções.
+              Entre com seu e-mail e senha para gerenciar promoções e cardápio.
             </p>
           </div>
 
@@ -825,6 +920,139 @@ export const AdminPortal = memo(function AdminPortal({
             </div>
           </div>
         )}
+
+        {/* Segmented Pill Tab Switcher: Promoções | Cardápio | Comandas */}
+        <div
+          role="tablist"
+          aria-label="Seções do Painel Admin"
+          data-testid="admin-section-tabs"
+          className="inline-flex flex-wrap self-start p-1 rounded-2xl sm:rounded-full border border-slate-200 dark:border-white/12 bg-slate-100/90 dark:bg-[#111827] shadow-sm gap-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-testid="admin-tab-promocoes"
+            aria-selected={activeTab === 'promocoes'}
+            onClick={() => setActiveTab('promocoes')}
+            className={`min-h-[40px] px-4 sm:px-5 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-[background-color,color,transform] duration-200 cursor-pointer ${
+              activeTab === 'promocoes'
+                ? 'bg-[#FF5A00] text-white shadow-sm shadow-[#FF5A00]/30'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <span>Promoções</span>
+            <span
+              className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums ${
+                activeTab === 'promocoes'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-slate-200/80 dark:bg-white/[0.08] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {stats.total}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            data-testid="admin-tab-cardapio"
+            aria-selected={activeTab === 'cardapio'}
+            onClick={() => setActiveTab('cardapio')}
+            className={`min-h-[40px] px-4 sm:px-5 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-[background-color,color,transform] duration-200 cursor-pointer ${
+              activeTab === 'cardapio'
+                ? 'bg-[#FF5A00] text-white shadow-sm shadow-[#FF5A00]/30'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <span>Cardápio</span>
+            <span
+              className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums ${
+                activeTab === 'cardapio'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-slate-200/80 dark:bg-white/[0.08] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {firestoreMenuItems.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            data-testid="admin-tab-comandas"
+            aria-selected={activeTab === 'comandas'}
+            onClick={() => setActiveTab('comandas')}
+            className={`min-h-[40px] px-4 sm:px-5 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-[background-color,color,transform] duration-200 cursor-pointer ${
+              activeTab === 'comandas'
+                ? 'bg-[#FF5A00] text-white shadow-sm shadow-[#FF5A00]/30'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <span>Comandas</span>
+            <span
+              className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums ${
+                activeTab === 'comandas'
+                  ? 'bg-white/20 text-white'
+                  : activeComandasCount > 0
+                  ? 'bg-[#FF5A00] text-white'
+                  : 'bg-slate-200/80 dark:bg-white/[0.08] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {activeComandasCount}
+            </span>
+            {hasComandasEditAlert && (
+              <span
+                className="w-2 h-2 rounded-full bg-amber-400 animate-status-dot"
+                aria-label="Mesa solicitou alteração no pedido"
+              />
+            )}
+          </button>
+        </div>
+
+        {activeTab === 'comandas' ? (
+          <AdminComandasManager
+            mesas={mesas}
+            loadingMesas={loadingMesas}
+            pedidos={pedidos}
+            loadingPedidos={loadingPedidos}
+            effectiveMenuItems={effectiveMenuItems}
+            onCreateMesa={onCreateMesa}
+            onDeleteMesa={onDeleteMesa}
+            onJoinMesas={onJoinMesas}
+            onSeparateCombinedMesa={onSeparateCombinedMesa}
+            onConfirmDeliveryOrder={onConfirmDeliveryOrder}
+            onCancelOrder={onCancelOrder}
+            onAdvanceKitchenStatus={onAdvanceKitchenStatus}
+            onUpdateOrderItemsAndResolveEdit={onUpdateOrderItemsAndResolveEdit}
+            onDismissEditAlert={onDismissEditAlert}
+            onPrintJob={onPrintJob}
+            onNotify={onNotify}
+          />
+        ) : activeTab === 'cardapio' ? (
+          <AdminMenuManager
+            firestoreCategories={firestoreCategories}
+            firestoreItems={firestoreMenuItems}
+            effectiveCategories={effectiveCategories}
+            isUsingDefaultCatalog={isUsingDefaultCatalog}
+            loading={loadingMenu}
+            onImportCurrentMenu={onImportCurrentMenu}
+            onCreateCategory={onCreateCategory}
+            onUpdateCategory={onUpdateCategory}
+            onReorderCategories={onReorderCategories}
+            onDeleteCategory={onDeleteCategory}
+            onCreateMenuItem={onCreateMenuItem}
+            onCreateManyMenuItems={onCreateManyMenuItems}
+            onUpdateMenuItem={onUpdateMenuItem}
+            onToggleMenuItemAtivo={onToggleMenuItemAtivo}
+            onDeleteMenuItem={onDeleteMenuItem}
+            onNotify={onNotify}
+          />
+        ) : (
+        <div
+          key="promocoes-tab"
+          data-testid="admin-promocoes-panel"
+          className="admin-tab-panel-enter flex flex-col gap-6 min-w-0"
+        >
         {/* KPI Row + Primary Create Action */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="grid grid-cols-3 gap-2.5 sm:gap-3 flex-1 max-w-xl">
@@ -1067,6 +1295,8 @@ export const AdminPortal = memo(function AdminPortal({
               );
             })}
           </div>
+        )}
+        </div>
         )}
       </div>
 

@@ -11,11 +11,19 @@ import { HeroAndStory } from './components/HeroAndStory';
 import { HoursLocationFooter } from './components/HoursLocationFooter';
 import { IOSInstallSheet } from './components/IOSInstallSheet';
 import { MenuCatalog } from './components/MenuCatalog';
+import { PrintJob, PrintTicketPortal } from './components/PrintTicketPortal';
 import { PromotionsBanner } from './components/PromotionsBanner';
 import { PromotionsPage } from './components/PromotionsPage';
 import { SearchOverlay } from './components/SearchOverlay';
 import { SplashScreen } from './components/SplashScreen';
+import {
+  ActiveTableBar,
+  RecentTableOrderSession,
+  TableArrivalModal,
+} from './components/TableArrivalModal';
 import { BurgerItem, SimpleMenuItem } from './data/menuData';
+import { SubmitTableOrderResult, useComandas } from './hooks/useComandas';
+import { useMenuCatalog } from './hooks/useMenuCatalog';
 import { usePromotions } from './hooks/usePromotions';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useStoreStatus } from './hooks/useStoreStatus';
@@ -25,9 +33,56 @@ import {
   CartItem,
   getCartCount,
 } from './utils/catalogLogic';
+import {
+  getRemainingEditSeconds,
+  MesaDoc,
+  resolveTableLinkParam,
+  TableLinkParam,
+} from './utils/comandasLogic';
+import { formatLiveMenuForAI } from './utils/menuAdminLogic';
 import { AppViewMode, resolveAppViewMode } from './utils/pwaLogic';
 
 const CART_STORAGE_KEY = 'arcon-burguer-cart-v1';
+const ACTIVE_TABLE_SESSION_KEY = 'arcon-active-table-v1';
+const RECENT_TABLE_ORDER_KEY = 'arcon-recent-table-order-v1';
+
+function readInitialTableParam(): TableLinkParam | null {
+  if (typeof window === 'undefined') return null;
+  return resolveTableLinkParam(window.location.search);
+}
+
+function readStoredActiveTable(): MesaDoc | null {
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_TABLE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MesaDoc;
+    if (parsed && typeof parsed.id === 'string' && typeof parsed.nome === 'string') {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return null;
+}
+
+function readStoredRecentOrder(): RecentTableOrderSession | null {
+  try {
+    const raw = window.sessionStorage.getItem(RECENT_TABLE_ORDER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RecentTableOrderSession;
+    if (
+      parsed &&
+      typeof parsed.pedidoId === 'string' &&
+      typeof parsed.createdAtMs === 'number' &&
+      (parsed.editRequested || getRemainingEditSeconds(parsed.createdAtMs) > 0)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return null;
+}
 
 function readInitialViewMode(): AppViewMode {
   if (typeof window === 'undefined') return 'menu';
@@ -60,8 +115,66 @@ function AppContent() {
     togglePromocaoAtiva,
     deletePromocao,
   } = usePromotions();
+  const {
+    firestoreCategories,
+    firestoreItems: firestoreMenuItems,
+    effectiveCategories,
+    effectiveActiveItems,
+    isUsingDefaultCatalog,
+    loading: loadingMenu,
+    importCurrentMenuToFirestore,
+    createCategory,
+    updateCategory,
+    reorderCategories,
+    deleteCategory,
+    createMenuItem,
+    createManyMenuItems,
+    updateMenuItem,
+    toggleMenuItemAtivo,
+    deleteMenuItem,
+  } = useMenuCatalog();
+
+  const liveMenuSummary = useMemo(
+    () =>
+      isUsingDefaultCatalog
+        ? ''
+        : formatLiveMenuForAI(effectiveCategories, effectiveActiveItems),
+    [isUsingDefaultCatalog, effectiveCategories, effectiveActiveItems]
+  );
 
   const [viewMode, setViewMode] = useState<AppViewMode>(readInitialViewMode);
+  const {
+    mesas,
+    loadingMesas,
+    pedidos,
+    loadingPedidos,
+    fetchMesaById,
+    createMesa,
+    deleteMesa,
+    joinMesas,
+    separateCombinedMesa,
+    submitTableOrder,
+    requestTableOrderEdit,
+    submitDeliveryOrder,
+    confirmDeliveryOrder,
+    cancelOrder,
+    advanceKitchenStatus,
+    updateOrderItemsAndResolveEdit,
+    dismissEditAlert,
+  } = useComandas({ listenOrders: viewMode === 'admin' });
+
+  const [pendingTableParam, setPendingTableParam] = useState<TableLinkParam | null>(
+    readInitialTableParam
+  );
+  const [candidateMesa, setCandidateMesa] = useState<MesaDoc | null>(null);
+  const [resolvingTable, setResolvingTable] = useState<boolean>(
+    () => readInitialTableParam() !== null
+  );
+  const [activeTable, setActiveTable] = useState<MesaDoc | null>(readStoredActiveTable);
+  const [recentTableOrder, setRecentTableOrder] =
+    useState<RecentTableOrderSession | null>(readStoredRecentOrder);
+  const [printJob, setPrintJob] = useState<PrintJob | null>(null);
+
   const [cart, setCart] = useState<CartItem[]>(readInitialCart);
   const [searchOpen, setSearchOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -84,6 +197,10 @@ function AppContent() {
       if (next !== 'menu') {
         setViewMode(next);
       }
+      const nextTable = resolveTableLinkParam(window.location.search);
+      if (nextTable) {
+        setPendingTableParam(nextTable);
+      }
     };
     window.addEventListener('hashchange', syncRoute);
     window.addEventListener('popstate', syncRoute);
@@ -92,6 +209,63 @@ function AppContent() {
       window.removeEventListener('popstate', syncRoute);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
+  }, []);
+
+  // Resolve table document when URL has ?mesa=ID or ?mesaConjunta=ID
+  useEffect(() => {
+    if (!pendingTableParam || viewMode === 'admin') {
+      setResolvingTable(false);
+      return;
+    }
+
+    const fromLiveList = mesas.find((m) => m.id === pendingTableParam.id);
+    if (fromLiveList) {
+      setCandidateMesa(fromLiveList);
+      setResolvingTable(false);
+      return;
+    }
+
+    if (loadingMesas) {
+      setResolvingTable(true);
+      return;
+    }
+
+    let cancelled = false;
+    setResolvingTable(true);
+    const timeoutId = window.setTimeout(() => {
+      if (!cancelled) {
+        setResolvingTable(false);
+      }
+    }, 3500);
+
+    void fetchMesaById(pendingTableParam.id).then((fetched) => {
+      if (cancelled) return;
+      window.clearTimeout(timeoutId);
+      setCandidateMesa(fetched);
+      setResolvingTable(false);
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [pendingTableParam, viewMode, mesas, loadingMesas, fetchMesaById]);
+
+  // Universal print lifecycle (triggers window.print after QR SVG commits to DOM)
+  const handlePrintJob = useCallback((job: PrintJob) => {
+    setPrintJob(job);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.print();
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    const handleAfterPrint = () => {
+      setPrintJob(null);
+    };
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
   }, []);
 
   const showToast = useCallback((message: string) => {
@@ -194,6 +368,98 @@ function AppContent() {
     });
   }, []);
 
+  const clearTableQueryParam = useCallback(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('mesa') || url.searchParams.has('mesaConjunta')) {
+        url.searchParams.delete('mesa');
+        url.searchParams.delete('mesaConjunta');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore history API errors
+    }
+  }, []);
+
+  const handleConfirmTableArrival = useCallback(
+    (mesa: MesaDoc) => {
+      setActiveTable(mesa);
+      setPendingTableParam(null);
+      setCandidateMesa(null);
+      try {
+        window.sessionStorage.setItem(ACTIVE_TABLE_SESSION_KEY, JSON.stringify(mesa));
+      } catch {
+        // Ignore storage error
+      }
+      showToast(`Conectado à ${mesa.nome}`);
+    },
+    [showToast]
+  );
+
+  const handleDeclineTableArrival = useCallback(() => {
+    setPendingTableParam(null);
+    setCandidateMesa(null);
+    clearTableQueryParam();
+  }, [clearTableQueryParam]);
+
+  const handleExitActiveTable = useCallback(() => {
+    setActiveTable(null);
+    setRecentTableOrder(null);
+    clearTableQueryParam();
+    try {
+      window.sessionStorage.removeItem(ACTIVE_TABLE_SESSION_KEY);
+      window.sessionStorage.removeItem(RECENT_TABLE_ORDER_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    showToast('Você saiu do modo mesa.');
+  }, [clearTableQueryParam, showToast]);
+
+  const handleTableOrderSubmitted = useCallback((result: SubmitTableOrderResult) => {
+    const session: RecentTableOrderSession = {
+      pedidoId: result.pedidoId,
+      codigo: result.codigo,
+      createdAtMs: result.createdAtMs,
+      mesaId: result.mesaId,
+      mesaNome: result.mesaNome,
+      total: result.total,
+      editRequested: false,
+    };
+    setRecentTableOrder(session);
+    try {
+      window.sessionStorage.setItem(RECENT_TABLE_ORDER_KEY, JSON.stringify(session));
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const handleCustomerRequestOrderEdit = useCallback(
+    async (pedidoId: string) => {
+      await requestTableOrderEdit(pedidoId);
+      setRecentTableOrder((prev) => {
+        if (!prev || prev.pedidoId !== pedidoId) return prev;
+        const updated = { ...prev, editRequested: true };
+        try {
+          window.sessionStorage.setItem(RECENT_TABLE_ORDER_KEY, JSON.stringify(updated));
+        } catch {
+          // Ignore storage error
+        }
+        return updated;
+      });
+      showToast('Solicitação de alteração enviada para nossa equipe!');
+    },
+    [requestTableOrderEdit, showToast]
+  );
+
+  const handleDismissRecentTableOrder = useCallback(() => {
+    setRecentTableOrder(null);
+    try {
+      window.sessionStorage.removeItem(RECENT_TABLE_ORDER_KEY);
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
   const cartCount = useMemo(() => getCartCount(cart), [cart]);
 
   return (
@@ -239,11 +505,50 @@ function AppContent() {
             onUpdatePromocao={updatePromocao}
             onTogglePromocao={togglePromocaoAtiva}
             onDeletePromocao={deletePromocao}
+            firestoreCategories={firestoreCategories}
+            firestoreMenuItems={firestoreMenuItems}
+            effectiveCategories={effectiveCategories}
+            isUsingDefaultCatalog={isUsingDefaultCatalog}
+            loadingMenu={loadingMenu}
+            onImportCurrentMenu={importCurrentMenuToFirestore}
+            onCreateCategory={createCategory}
+            onUpdateCategory={updateCategory}
+            onReorderCategories={reorderCategories}
+            onDeleteCategory={deleteCategory}
+            onCreateMenuItem={createMenuItem}
+            onCreateManyMenuItems={createManyMenuItems}
+            onUpdateMenuItem={updateMenuItem}
+            onToggleMenuItemAtivo={toggleMenuItemAtivo}
+            onDeleteMenuItem={deleteMenuItem}
+            effectiveMenuItems={effectiveActiveItems}
+            mesas={mesas}
+            loadingMesas={loadingMesas}
+            pedidos={pedidos}
+            loadingPedidos={loadingPedidos}
+            onCreateMesa={createMesa}
+            onDeleteMesa={deleteMesa}
+            onJoinMesas={joinMesas}
+            onSeparateCombinedMesa={separateCombinedMesa}
+            onConfirmDeliveryOrder={confirmDeliveryOrder}
+            onCancelOrder={cancelOrder}
+            onAdvanceKitchenStatus={advanceKitchenStatus}
+            onUpdateOrderItemsAndResolveEdit={updateOrderItemsAndResolveEdit}
+            onDismissEditAlert={dismissEditAlert}
+            onPrintJob={handlePrintJob}
             onNotify={showToast}
           />
         </main>
       ) : viewMode === 'promotions' ? (
         <main>
+          {activeTable && (
+            <ActiveTableBar
+              activeTable={activeTable}
+              recentOrder={recentTableOrder}
+              onExitTable={handleExitActiveTable}
+              onRequestOrderEdit={handleCustomerRequestOrderEdit}
+              onDismissRecentOrder={handleDismissRecentTableOrder}
+            />
+          )}
           <PromotionsPage
             promotions={activePromotions}
             onBackToMenu={handleBackToMenu}
@@ -251,6 +556,15 @@ function AppContent() {
         </main>
       ) : (
         <main>
+          {activeTable && (
+            <ActiveTableBar
+              activeTable={activeTable}
+              recentOrder={recentTableOrder}
+              onExitTable={handleExitActiveTable}
+              onRequestOrderEdit={handleCustomerRequestOrderEdit}
+              onDismissRecentOrder={handleDismissRecentTableOrder}
+            />
+          )}
           <HeroAndStory status={status} />
 
           {/* Floating Promotions Carousel right above MenuCatalog */}
@@ -263,6 +577,9 @@ function AppContent() {
             onOpenSearch={handleOpenSearch}
             onSelectBurger={handleSelectBurger}
             onQuickAddSimple={handleQuickAddSimple}
+            categories={effectiveCategories}
+            items={effectiveActiveItems}
+            isUsingDefaultCatalog={isUsingDefaultCatalog}
           />
 
           <HoursLocationFooter
@@ -278,7 +595,7 @@ function AppContent() {
       )}
 
       {/* Isolated Vertical CategoryRail with ScrollSpy (menu view only) */}
-      {viewMode === 'menu' && <CategoryRail />}
+      {viewMode === 'menu' && <CategoryRail categories={effectiveCategories} />}
 
       {/* Right Floating Vertical Stack: Bag + AI Agent + WhatsApp */}
       {viewMode !== 'admin' && (
@@ -286,6 +603,7 @@ function AppContent() {
           cartCount={cartCount}
           status={status}
           activePromotions={activePromotions}
+          liveMenuSummary={liveMenuSummary}
           onOpenCart={handleOpenCart}
         />
       )}
@@ -296,6 +614,9 @@ function AppContent() {
         onClose={handleCloseSearch}
         onSelectBurger={handleSelectBurger}
         onQuickAddSimple={handleQuickAddSimple}
+        categories={effectiveCategories}
+        items={effectiveActiveItems}
+        isUsingDefaultCatalog={isUsingDefaultCatalog}
       />
 
       {/* Burger Customization Modal */}
@@ -305,15 +626,31 @@ function AppContent() {
         onAddToCart={handleAddToCart}
       />
 
-      {/* Persistent Bag Drawer & WhatsApp Checkout */}
+      {/* Persistent Bag Drawer & WhatsApp / Table Checkout */}
       <CartDrawer
         isOpen={cartOpen}
         items={cart}
+        activeTable={activeTable}
         onClose={handleCloseCart}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
         onClearCart={handleClearCart}
+        onSubmitTableOrder={submitTableOrder}
+        onTableOrderSubmitted={handleTableOrderSubmitted}
+        onSubmitDeliveryOrder={submitDeliveryOrder}
       />
+
+      {/* Table Arrival Confirmation Modal (?mesa=ID or ?mesaConjunta=ID) */}
+      <TableArrivalModal
+        isOpen={viewMode !== 'admin' && pendingTableParam !== null}
+        loading={resolvingTable}
+        mesa={candidateMesa}
+        onConfirm={handleConfirmTableArrival}
+        onDecline={handleDeclineTableArrival}
+      />
+
+      {/* Universal Thermal (58mm/80mm) & A4 Print Portal */}
+      <PrintTicketPortal job={printJob} />
 
       {/* Brief Feedback Toast */}
       {toastMessage && (

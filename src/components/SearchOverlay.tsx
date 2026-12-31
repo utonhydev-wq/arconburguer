@@ -4,8 +4,14 @@ import { BurgerItem, POPULAR_SEARCHES, SimpleMenuItem } from '../data/menuData';
 import {
   filterCatalogItems,
   formatBRL,
+  normalizeText,
   SearchResultEntry,
 } from '../utils/catalogLogic';
+import {
+  MenuCategoryDoc,
+  MenuItemDoc,
+  menuItemToBurgerItem,
+} from '../utils/menuAdminLogic';
 import { CloseIcon, PlusIcon, SearchIcon } from './BrandGraphics';
 
 interface SearchOverlayProps {
@@ -13,20 +19,32 @@ interface SearchOverlayProps {
   onClose: () => void;
   onSelectBurger: (burger: BurgerItem) => void;
   onQuickAddSimple: (item: SimpleMenuItem, variantLabel?: string, priceOverride?: number) => void;
+  categories?: MenuCategoryDoc[];
+  items?: MenuItemDoc[];
+  isUsingDefaultCatalog?: boolean;
 }
 
-const GROUP_ORDER: SearchResultEntry['categoryGroup'][] = [
+const DEFAULT_GROUP_ORDER = [
   'Hambúrgueres',
   'Porções',
   'Bebidas',
   'Molhos & Adicionais',
 ];
 
+function toSimpleCategory(catId: string): SimpleMenuItem['category'] {
+  if (catId === 'bebidas') return 'bebidas';
+  if (catId === 'molhos') return 'molhos';
+  return 'porcoes';
+}
+
 export const SearchOverlay = memo(function SearchOverlay({
   isOpen,
   onClose,
   onSelectBurger,
   onQuickAddSimple,
+  categories,
+  items,
+  isUsingDefaultCatalog = true,
 }: SearchOverlayProps) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -58,18 +76,86 @@ export const SearchOverlay = memo(function SearchOverlay({
     };
   }, [isOpen, onClose]);
 
-  const filtered = useMemo(() => filterCatalogItems(query), [query]);
+  const liveSearchEntries = useMemo<SearchResultEntry[] | undefined>(() => {
+    if (isUsingDefaultCatalog || !items || items.length === 0) return undefined;
+
+    const catNameMap = new Map<string, string>();
+    for (const cat of categories ?? []) {
+      catNameMap.set(cat.id, cat.nome);
+    }
+
+    return items.map((item) => {
+      const groupName =
+        catNameMap.get(item.categoriaId) || item.categoriaNome || 'Cardápio';
+      const isBurger =
+        item.categoriaId === 'hamburgueres' ||
+        item.subgrupo === '100g' ||
+        item.subgrupo === '150g';
+
+      if (isBurger) {
+        const burger = menuItemToBurgerItem(item);
+        return {
+          kind: 'burger',
+          categoryGroup: groupName,
+          id: item.id,
+          name: item.nome,
+          price: item.preco,
+          description: item.descricao || undefined,
+          burger,
+          searchHaystack: normalizeText(
+            `${item.nome} ${groupName} hamburguer burger ${burger.line} ${item.descricao}`
+          ),
+        };
+      }
+
+      const simple: SimpleMenuItem = {
+        id: item.id,
+        name: item.nome,
+        price: item.preco,
+        category: toSimpleCategory(item.categoriaId),
+        variants: item.variantes ?? undefined,
+      };
+
+      return {
+        kind: 'simple',
+        categoryGroup: groupName,
+        id: item.id,
+        name: item.nome,
+        price: item.preco,
+        description: item.descricao || undefined,
+        simple,
+        searchHaystack: normalizeText(`${item.nome} ${groupName} ${item.descricao}`),
+      };
+    });
+  }, [isUsingDefaultCatalog, categories, items]);
+
+  const filtered = useMemo(
+    () => filterCatalogItems(query, liveSearchEntries),
+    [query, liveSearchEntries]
+  );
 
   const grouped = useMemo(() => {
-    const map = new Map<SearchResultEntry['categoryGroup'], SearchResultEntry[]>();
-    for (const group of GROUP_ORDER) {
-      const items = filtered.filter((entry) => entry.categoryGroup === group);
-      if (items.length > 0) {
-        map.set(group, items);
+    const map = new Map<string, SearchResultEntry[]>();
+    const orderedGroups =
+      !isUsingDefaultCatalog && categories && categories.length > 0
+        ? categories.map((c) => c.nome)
+        : DEFAULT_GROUP_ORDER;
+
+    for (const group of orderedGroups) {
+      const groupItems = filtered.filter((entry) => entry.categoryGroup === group);
+      if (groupItems.length > 0) {
+        map.set(group, groupItems);
+      }
+    }
+
+    for (const entry of filtered) {
+      if (!map.has(entry.categoryGroup)) {
+        const list = filtered.filter((e) => e.categoryGroup === entry.categoryGroup);
+        map.set(entry.categoryGroup, list);
       }
     }
     return map;
-  }, [filtered]);
+  }, [filtered, isUsingDefaultCatalog, categories]);
 
   if (!isOpen) return null;
 

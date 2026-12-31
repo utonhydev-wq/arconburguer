@@ -62,6 +62,40 @@ import {
   validateChatRequestBody,
 } from './chatAtendente';
 import chatAtendenteHandler from '../../api/chat-atendente';
+import extrairCardapioHandler from '../../api/extrair-cardapio';
+import {
+  buildDefaultCatalogSeed,
+  createEmptyMenuItemDraft,
+  formatLiveMenuForAI,
+  matchSuggestedCategoryId,
+  MENU_EXTRACTION_ERROR_MESSAGE,
+  MENU_EXTRACTION_MODELS,
+  parseAndNormalizeExtractedMenu,
+  parseMenuPriceInput,
+  SERVER_MENU_EXTRACTION_TIMEOUT_MS,
+  slugifyCategory,
+  validateCategoryDraft,
+  validateMenuItemDraft,
+} from './menuAdminLogic';
+import {
+  buildCombinedTableName,
+  buildTableLinkUrl,
+  countActiveComandasBadge,
+  findPendingDeliveryDuplicate,
+  formatBrazilWhatsAppMask,
+  formatCountdownMMSS,
+  getKitchenQueueOrders,
+  getNextTableNumber,
+  getPendingEditAlertOrders,
+  getRemainingEditSeconds,
+  isValidBrazilWhatsApp,
+  MesaDoc,
+  normalizeBrazilWhatsApp,
+  ORDER_EDIT_WINDOW_MS,
+  PedidoDoc,
+  recalculatePedidoItemLineTotal,
+  resolveTableLinkParam,
+} from './comandasLogic';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -750,6 +784,313 @@ test('api/chat-atendente: enforces POST, validates body, handles missing GEMINI_
   const vercelConfig = JSON.parse(fs.readFileSync(vercelPath, 'utf8'));
   assert.equal(vercelConfig.functions['api/*.ts'].maxDuration, 60);
 });
+
+test('menuAdminLogic: seed builder, draft validation, AI menu JSON parser, category matching, and live AI formatter', () => {
+  assert.deepEqual(MENU_EXTRACTION_MODELS, ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+  assert.equal(SERVER_MENU_EXTRACTION_TIMEOUT_MS, 30_000);
+
+  // Slugify & price parser
+  assert.equal(slugifyCategory('Porções & Petiscos'), 'porcoes-petiscos');
+  assert.equal(parseMenuPriceInput('24,50'), 24.5);
+  assert.equal(parseMenuPriceInput('R$ 32.00'), 32);
+  assert.equal(parseMenuPriceInput('0'), null);
+  assert.equal(parseMenuPriceInput(''), null);
+
+  // Default seed preserves all 4 categories and all existing items
+  const seed = buildDefaultCatalogSeed();
+  assert.equal(seed.categories.length, 4);
+  assert.ok(seed.items.some((i) => i.id === 'r-22' && i.preco === 15 && i.subgrupo === '100g'));
+  assert.ok(seed.items.some((i) => i.id === 'vacuo' && i.preco === 32 && i.subgrupo === '150g'));
+  assert.ok(seed.items.some((i) => i.id === 'batata' && (i.variantes?.length ?? 0) === 2));
+
+  // Category validation
+  assert.equal(validateCategoryDraft({ nome: 'A', cor: 'orange', ordem: 0 }).valid, false);
+  assert.equal(validateCategoryDraft({ nome: 'Combos', cor: 'orange', ordem: 4 }).valid, true);
+
+  // Menu item validation
+  const emptyDraft = createEmptyMenuItemDraft('hamburgueres', 10);
+  assert.equal(validateMenuItemDraft(emptyDraft, seed.categories).valid, false);
+  const validItem = validateMenuItemDraft(
+    {
+      ...emptyDraft,
+      nome: 'Arcon Especial',
+      descricao: 'Blend 150g na brasa com cheddar cremoso',
+      precoText: '29,90',
+    },
+    seed.categories
+  );
+  assert.equal(validItem.valid, true);
+  assert.equal(validItem.preco, 29.9);
+  assert.equal(validItem.categoriaNome, 'Hambúrgueres');
+
+  // Single-item & multi-item AI photo JSON normalization
+  const multiParsed = parseAndNormalizeExtractedMenu(
+    '```json\n{"items":[{"nome":"R-410a","descricao":"Blend 100g, queijo, bacon","preco":"R$ 19,00","categoriaSugerida":"Burgers"},{"nome":"Coca Lata","descricao":"350ml gelada","preco":"7","categoriaSugerida":"Bebida"}]}\n```'
+  );
+  assert.ok(multiParsed);
+  assert.equal(multiParsed.items.length, 2);
+  assert.equal(multiParsed.items[0].preco, '19,00');
+  assert.equal(multiParsed.items[1].preco, '7,00');
+
+  // Category matching
+  assert.equal(matchSuggestedCategoryId('Burgers', seed.categories), 'hamburgueres');
+  assert.equal(matchSuggestedCategoryId('Bebida', seed.categories), 'bebidas');
+  assert.equal(matchSuggestedCategoryId('Batata frita', seed.categories), 'porcoes');
+  assert.equal(matchSuggestedCategoryId('Molho extra', seed.categories), 'molhos');
+
+  // Live menu formatting for Atendente Arcon excludes paused items and reflects updated prices
+  const liveSummary = formatLiveMenuForAI(seed.categories, [
+    { ...seed.items[0], preco: 19.5, ativo: true },
+    { ...seed.items[1], preco: 21, ativo: false },
+  ]);
+  assert.match(liveSummary, /R-22 \(R\$ 19,50\)/);
+  assert.doesNotMatch(liveSummary, /R-134b/);
+
+  // Live menu override reaches buildAtendenteSystemInstruction via validateChatRequestBody
+  const reqWithLiveMenu = validateChatRequestBody({
+    messages: [{ role: 'user', text: 'Quanto custa o R-22?' }],
+    cardapio: liveSummary,
+  });
+  assert.equal(reqWithLiveMenu.valid, true);
+  if (reqWithLiveMenu.valid) {
+    const sys = buildAtendenteSystemInstruction(
+      reqWithLiveMenu.data.status,
+      reqWithLiveMenu.data.promocoesAtivas
+    );
+    assert.match(sys, /R-22 \(R\$ 19,50\)/);
+  }
+});
+
+test('api/extrair-cardapio: enforces POST, handles missing GEMINI_API_KEY, and validates body', async () => {
+  const createMockRes = () => {
+    let statusCode = 200;
+    let jsonBody: unknown = null;
+    const headers: Record<string, string> = {};
+    return {
+      res: {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(payload: unknown) {
+          jsonBody = payload;
+        },
+        setHeader(name: string, value: string) {
+          headers[name.toLowerCase()] = value;
+        },
+      },
+      getStatus: () => statusCode,
+      getBody: () => jsonBody as Record<string, unknown>,
+    };
+  };
+
+  const getMock = createMockRes();
+  await extrairCardapioHandler({ method: 'GET' }, getMock.res);
+  assert.equal(getMock.getStatus(), 405);
+
+  const prevKey = process.env.GEMINI_API_KEY;
+  try {
+    delete process.env.GEMINI_API_KEY;
+    const noKeyMock = createMockRes();
+    await extrairCardapioHandler(
+      { method: 'POST', body: { imageBase64: 'AAAA', mimeType: 'image/webp' } },
+      noKeyMock.res
+    );
+    assert.equal(noKeyMock.getStatus(), 503);
+    assert.equal(noKeyMock.getBody().error, MENU_EXTRACTION_ERROR_MESSAGE);
+
+    process.env.GEMINI_API_KEY = 'test-placeholder';
+    const badBodyMock = createMockRes();
+    await extrairCardapioHandler(
+      { method: 'POST', body: { imageBase64: 'AAAA', mimeType: 'application/pdf' } },
+      badBodyMock.res
+    );
+    assert.equal(badBodyMock.getStatus(), 400);
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+  }
+});
+
+test('comandasLogic: WhatsApp mask/validation, QR URL parsing, combined table naming, 5-min countdown, Kitchen queue, and anti-duplication', () => {
+  // WhatsApp normalization, mask, and Brazilian DDD/mobile validation
+  assert.equal(normalizeBrazilWhatsApp('+55 (81) 99539-4367'), '81995394367');
+  assert.equal(formatBrazilWhatsAppMask('81995394367'), '(81) 99539-4367');
+  assert.equal(formatBrazilWhatsAppMask('8133224455'), '(81) 3322-4455');
+  assert.equal(isValidBrazilWhatsApp('(81) 99539-4367'), true);
+  assert.equal(isValidBrazilWhatsApp('(81) 3322-4455'), true);
+  assert.equal(isValidBrazilWhatsApp('11999'), false);
+  assert.equal(isValidBrazilWhatsApp('99999999999'), false);
+  assert.equal(isValidBrazilWhatsApp('(81) 81234-5678'), false); // 11-digit must start with 9
+
+  // Checkout validation enforces WhatsApp when requireWhatsapp: true
+  const missingWa = validateCheckoutForm(
+    {
+      fulfillment: 'delivery',
+      customerName: 'Ana',
+      customerWhatsapp: '',
+      address: 'Rua 1, 50',
+      paymentMethod: 'Pix',
+      needsChange: false,
+      changeFor: '',
+    },
+    30,
+    { requireWhatsapp: true }
+  );
+  assert.equal(missingWa.valid, false);
+  assert.ok(missingWa.errors.customerWhatsapp);
+
+  // Table QR link parsing & URL building
+  assert.deepEqual(resolveTableLinkParam('?mesa=mesa_01'), {
+    kind: 'individual',
+    id: 'mesa_01',
+  });
+  assert.deepEqual(resolveTableLinkParam('?mesaConjunta=conj-23'), {
+    kind: 'conjunta',
+    id: 'conj-23',
+  });
+  assert.equal(resolveTableLinkParam('?admin=1'), null);
+
+  const mesa2: MesaDoc = {
+    id: 'm2',
+    nome: 'Mesa 2',
+    numero: 2,
+    tipo: 'individual',
+    mesasOriginaisIds: [],
+    mesasOriginaisNomes: [],
+    ativa: true,
+    createdAtMs: 1000,
+  };
+  const mesa3: MesaDoc = {
+    id: 'm3',
+    nome: 'Mesa 3',
+    numero: 3,
+    tipo: 'individual',
+    mesasOriginaisIds: [],
+    mesasOriginaisNomes: [],
+    ativa: true,
+    createdAtMs: 2000,
+  };
+  assert.equal(
+    buildTableLinkUrl('https://arconburguer.com.br/', mesa2),
+    'https://arconburguer.com.br/?mesa=m2'
+  );
+  assert.equal(
+    buildTableLinkUrl('https://arconburguer.com.br', { id: 'cj1', tipo: 'conjunta' }),
+    'https://arconburguer.com.br/?mesaConjunta=cj1'
+  );
+  assert.equal(buildCombinedTableName([mesa3, mesa2]), 'Mesa Conjunta (2 + 3)');
+  assert.equal(getNextTableNumber([mesa2, mesa3]), 4);
+
+  // 5-minute edit window countdown (5:00 -> 0:00)
+  assert.equal(ORDER_EDIT_WINDOW_MS, 300_000);
+  const created = 1_767_200_000_000;
+  assert.equal(formatCountdownMMSS(getRemainingEditSeconds(created, created)), '5:00');
+  assert.equal(formatCountdownMMSS(getRemainingEditSeconds(created, created + 65_000)), '3:55');
+  assert.equal(getRemainingEditSeconds(created, created + 301_000), 0);
+
+  // Chronological Kitchen Queue, Pending Delivery Anti-duplication, Edit Alerts & Active Badge
+  const makeOrder = (overrides: Partial<PedidoDoc>): PedidoDoc => ({
+    id: 'o1',
+    codigo: '#0001',
+    tipo: 'local',
+    mesaId: 'm2',
+    mesaNome: 'Mesa 2',
+    mesaTipo: 'individual',
+    clienteNome: 'Mesa 2',
+    whatsappCliente: '',
+    whatsappNormalizado: '',
+    modalidadeDelivery: null,
+    endereco: '',
+    formaPagamento: 'Na mesa',
+    trocoPara: '',
+    itens: [
+      {
+        itemId: 'r-22',
+        name: 'R-22',
+        quantity: 2,
+        unitBasePrice: 15,
+        extras: [{ id: 'bacon', name: 'Bacon', price: 6 }],
+        lineTotal: 42,
+      },
+    ],
+    total: 42,
+    observacoesGerais: '',
+    statusConfirmacao: 'confirmado',
+    statusCozinha: 'na_fila',
+    solicitacaoAlteracao: false,
+    solicitacaoAlteracaoEmMs: null,
+    createdAtMs: 1000,
+    ...overrides,
+  });
+
+  const orders: PedidoDoc[] = [
+    makeOrder({ id: 'o-late', codigo: '#0003', createdAtMs: 3000, solicitacaoAlteracao: true }),
+    makeOrder({
+      id: 'o-del-pending',
+      codigo: '#0002',
+      tipo: 'delivery',
+      mesaId: null,
+      mesaNome: null,
+      mesaTipo: null,
+      whatsappCliente: '(81) 99539-4367',
+      whatsappNormalizado: '81995394367',
+      statusConfirmacao: 'aguardando_confirmacao',
+      statusCozinha: 'aguardando',
+      createdAtMs: 2000,
+    }),
+    makeOrder({
+      id: 'o-del-confirmed',
+      codigo: '#0001',
+      tipo: 'delivery',
+      mesaId: null,
+      mesaNome: null,
+      mesaTipo: null,
+      whatsappCliente: '(81) 98888-7777',
+      whatsappNormalizado: '81988887777',
+      statusConfirmacao: 'confirmado',
+      statusCozinha: 'preparando',
+      createdAtMs: 1000,
+    }),
+    makeOrder({
+      id: 'o-done',
+      codigo: '#0000',
+      statusConfirmacao: 'confirmado',
+      statusCozinha: 'entregue',
+      createdAtMs: 500,
+    }),
+  ];
+
+  // Kitchen queue includes ONLY confirmed & non-delivered orders, strictly sorted by createdAtMs asc
+  const kitchen = getKitchenQueueOrders(orders);
+  assert.deepEqual(
+    kitchen.map((o) => o.id),
+    ['o-del-confirmed', 'o-late']
+  );
+
+  // Anti-duplication matches pending delivery by normalized WhatsApp (ignores confirmed orders)
+  assert.equal(findPendingDeliveryDuplicate(orders, '(81) 99539-4367')?.id, 'o-del-pending');
+  assert.equal(findPendingDeliveryDuplicate(orders, '(81) 98888-7777'), null);
+
+  // Edit alert detector & active badge count (2 kitchen + 1 pending delivery = 3)
+  assert.deepEqual(
+    getPendingEditAlertOrders(orders).map((o) => o.id),
+    ['o-late']
+  );
+  assert.equal(countActiveComandasBadge(orders), 3);
+
+  // Item line recalculation
+  assert.equal(
+    recalculatePedidoItemLineTotal({
+      unitBasePrice: 15,
+      extras: [{ id: 'b', name: 'Bacon', price: 6 }],
+      quantity: 3,
+    }),
+    63
+  );
+});
+
+
 
 
 

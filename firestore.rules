@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Regras de Segurança Firestore — Projeto: arcon-burguer (banco (default))
-// Leitura pública somente da coleção `promocoes`; escrita restrita a usuários autenticados (request.auth != null).
+// Leitura pública nas coleções `promocoes`, `categorias` e `cardapio`; escrita restrita a usuários autenticados (request.auth != null).
 service cloud.firestore {
   match /databases/{database}/documents {
     // Global default-deny safety net
@@ -99,6 +99,57 @@ service cloud.firestore {
         && incoming().atualizadoEm == request.time;
     }
 
+    function isValidCategoria(data) {
+      return data.keys().hasAll(['nome', 'slug', 'ordem'])
+        && data.keys().hasOnly(['nome', 'slug', 'cor', 'ordem', 'criadoEm', 'atualizadoEm'])
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 80
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80
+        && isOptionalShortString(data, 'cor', 20)
+        && data.ordem is number && data.ordem >= 0 && data.ordem <= 10000
+        && (!('criadoEm' in data) || data.criadoEm == null || data.criadoEm is timestamp)
+        && (!('atualizadoEm' in data) || data.atualizadoEm == null || data.atualizadoEm is timestamp);
+    }
+
+    function isValidCardapioItem(data) {
+      return data.keys().hasAll(['nome', 'preco', 'categoriaId', 'ativo', 'ordem'])
+        && data.keys().hasOnly([
+          'nome',
+          'descricao',
+          'preco',
+          'categoriaId',
+          'categoriaNome',
+          'imagemUrl',
+          'ativo',
+          'ordem',
+          'subgrupo',
+          'pressao',
+          'sauceMode',
+          'sauceHighlight',
+          'nameStyle',
+          'featuredFullWidth',
+          'variantes',
+          'criadoEm',
+          'atualizadoEm'
+        ])
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 120
+        && isOptionalShortString(data, 'descricao', 500)
+        && data.preco is number && data.preco > 0 && data.preco <= 10000
+        && data.categoriaId is string && data.categoriaId.size() >= 1 && data.categoriaId.size() <= 128
+        && isOptionalShortString(data, 'categoriaNome', 80)
+        && (!('imagemUrl' in data) || data.imagemUrl == null || (data.imagemUrl is string && data.imagemUrl.size() <= 350000))
+        && data.ativo is bool
+        && data.ordem is number && data.ordem >= 0 && data.ordem <= 10000
+        && isOptionalShortString(data, 'subgrupo', 40)
+        && isOptionalNumber(data, 'pressao', 1, 5)
+        && isOptionalShortString(data, 'sauceMode', 20)
+        && isOptionalShortString(data, 'sauceHighlight', 80)
+        && isOptionalShortString(data, 'nameStyle', 20)
+        && (!('featuredFullWidth' in data) || data.featuredFullWidth is bool)
+        && (!('variantes' in data) || data.variantes == null || (data.variantes is list && data.variantes.size() <= 10))
+        && (!('criadoEm' in data) || data.criadoEm == null || data.criadoEm is timestamp)
+        && (!('atualizadoEm' in data) || data.atualizadoEm == null || data.atualizadoEm is timestamp);
+    }
+
     // Public catalog promotions: public read, authenticated admin write
     match /promocoes/{promocaoId} {
       allow get: if isValidId(promocaoId);
@@ -118,5 +169,189 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(promocaoId);
     }
+
+    // Public menu categories: public read, authenticated admin write
+    match /categorias/{categoriaId} {
+      allow read: if true;
+
+      allow create, update: if isSignedIn()
+        && isValidId(categoriaId)
+        && isValidCategoria(incoming());
+
+      allow delete: if isSignedIn()
+        && isValidId(categoriaId);
+    }
+
+    // Public menu items: public read, authenticated admin write
+    match /cardapio/{itemId} {
+      allow read: if true;
+
+      allow create, update: if isSignedIn()
+        && isValidId(itemId)
+        && isValidCardapioItem(incoming());
+
+      allow delete: if isSignedIn()
+        && isValidId(itemId);
+    }
+
+    function isValidMesa(data) {
+      return data.keys().hasAll(['nome', 'tipo', 'ativa'])
+        && data.keys().hasOnly([
+          'nome',
+          'numero',
+          'tipo',
+          'mesasOriginaisIds',
+          'mesasOriginaisNomes',
+          'ativa',
+          'createdAt'
+        ])
+        && data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 100
+        && isOptionalNumber(data, 'numero', 1, 9999)
+        && (data.tipo == 'individual' || data.tipo == 'conjunta')
+        && (!('mesasOriginaisIds' in data) || (data.mesasOriginaisIds is list && data.mesasOriginaisIds.size() <= 20))
+        && (!('mesasOriginaisNomes' in data) || (data.mesasOriginaisNomes is list && data.mesasOriginaisNomes.size() <= 20))
+        && data.ativa is bool
+        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp);
+    }
+
+    function isValidPedido(data) {
+      return data.keys().hasAll([
+          'codigo',
+          'tipo',
+          'itens',
+          'total',
+          'statusConfirmacao',
+          'statusCozinha',
+          'solicitacaoAlteracao'
+        ])
+        && data.keys().hasOnly([
+          'codigo',
+          'tipo',
+          'mesaId',
+          'mesaNome',
+          'mesaTipo',
+          'clienteNome',
+          'whatsappCliente',
+          'whatsappNormalizado',
+          'modalidadeDelivery',
+          'endereco',
+          'formaPagamento',
+          'trocoPara',
+          'itens',
+          'total',
+          'observacoesGerais',
+          'statusConfirmacao',
+          'statusCozinha',
+          'solicitacaoAlteracao',
+          'solicitacaoAlteracaoEm',
+          'createdAt',
+          'atualizadoEm'
+        ])
+        && data.codigo is string && data.codigo.size() >= 1 && data.codigo.size() <= 24
+        && (data.tipo == 'local' || data.tipo == 'delivery')
+        && isOptionalShortString(data, 'mesaId', 128)
+        && isOptionalShortString(data, 'mesaNome', 100)
+        && (!('mesaTipo' in data) || data.mesaTipo == null || data.mesaTipo == 'individual' || data.mesaTipo == 'conjunta')
+        && isOptionalShortString(data, 'clienteNome', 120)
+        && isOptionalShortString(data, 'whatsappCliente', 30)
+        && isOptionalShortString(data, 'whatsappNormalizado', 15)
+        && (!('modalidadeDelivery' in data) || data.modalidadeDelivery == null || data.modalidadeDelivery == 'delivery' || data.modalidadeDelivery == 'retirada')
+        && isOptionalShortString(data, 'endereco', 400)
+        && isOptionalShortString(data, 'formaPagamento', 60)
+        && isOptionalShortString(data, 'trocoPara', 40)
+        && data.itens is list && data.itens.size() >= 1 && data.itens.size() <= 60
+        && data.total is number && data.total >= 0 && data.total <= 100000
+        && isOptionalShortString(data, 'observacoesGerais', 500)
+        && (data.statusConfirmacao == 'aguardando_confirmacao' || data.statusConfirmacao == 'confirmado' || data.statusConfirmacao == 'cancelado')
+        && (data.statusCozinha == 'aguardando' || data.statusCozinha == 'na_fila' || data.statusCozinha == 'preparando' || data.statusCozinha == 'pronto' || data.statusCozinha == 'entregue')
+        && data.solicitacaoAlteracao is bool
+        && (!('solicitacaoAlteracaoEm' in data) || data.solicitacaoAlteracaoEm == null || data.solicitacaoAlteracaoEm is timestamp)
+        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp)
+        && (!('atualizadoEm' in data) || data.atualizadoEm == null || data.atualizadoEm is timestamp);
+    }
+
+    function isValidNewCustomerPedido(data) {
+      return isValidPedido(data)
+        && data.solicitacaoAlteracao == false
+        && (
+          (data.tipo == 'local'
+            && data.mesaId is string && data.mesaId.size() >= 1
+            && data.statusConfirmacao == 'confirmado'
+            && data.statusCozinha == 'na_fila')
+          || (data.tipo == 'delivery'
+            && data.whatsappNormalizado is string && data.whatsappNormalizado.size() >= 10
+            && data.statusConfirmacao == 'aguardando_confirmacao'
+            && data.statusCozinha == 'aguardando')
+        );
+    }
+
+    function isCustomerTableEditRequest() {
+      return existing().tipo == 'local'
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'solicitacaoAlteracao',
+          'solicitacaoAlteracaoEm',
+          'atualizadoEm'
+        ])
+        && incoming().solicitacaoAlteracao == true;
+    }
+
+    function isCustomerDeliveryPendingUpdate() {
+      return existing().tipo == 'delivery'
+        && existing().statusConfirmacao == 'aguardando_confirmacao'
+        && incoming().tipo == 'delivery'
+        && incoming().statusConfirmacao == 'aguardando_confirmacao'
+        && incoming().statusCozinha == 'aguardando'
+        && incoming().whatsappNormalizado == existing().whatsappNormalizado
+        && isValidPedido(incoming());
+    }
+
+    // Tables & Combined Tables: public read (QR arrival confirmation), authenticated admin write
+    match /mesas/{mesaId} {
+      allow read: if true;
+
+      allow create, update: if isSignedIn()
+        && isValidId(mesaId)
+        && isValidMesa(incoming());
+
+      allow delete: if isSignedIn()
+        && isValidId(mesaId);
+    }
+
+    // Orders (Local + Delivery): admin full management, customers can submit orders, update pending delivery anti-dup, or request table edit
+    match /pedidos/{pedidoId} {
+      allow list: if isSignedIn();
+      allow get: if isSignedIn() || (isValidId(pedidoId) && existing().statusConfirmacao == 'aguardando_confirmacao');
+
+      allow create: if isValidId(pedidoId)
+        && (
+          (isSignedIn() && isValidPedido(incoming()))
+          || isValidNewCustomerPedido(incoming())
+        );
+
+      allow update: if isValidId(pedidoId)
+        && (
+          (isSignedIn() && isValidPedido(incoming()))
+          || isCustomerTableEditRequest()
+          || isCustomerDeliveryPendingUpdate()
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(pedidoId);
+    }
+
+    // Anti-duplication pointer for pending Delivery orders (stores only pedidoId, zero PII)
+    match /delivery_pendentes/{phoneKey} {
+      allow get: if phoneKey.matches('^[0-9]{10,11}$');
+      allow list: if isSignedIn();
+
+      allow create, update: if phoneKey.matches('^[0-9]{10,11}$')
+        && incoming().keys().hasAll(['pedidoId'])
+        && incoming().keys().hasOnly(['pedidoId', 'atualizadoEm'])
+        && isValidId(incoming().pedidoId)
+        && (!('atualizadoEm' in incoming()) || incoming().atualizadoEm == null || incoming().atualizadoEm is timestamp);
+
+      allow delete: if isSignedIn();
+    }
   }
 }
+

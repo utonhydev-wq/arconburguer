@@ -24,6 +24,7 @@ interface FloatingStackAndChatProps {
   cartCount: number;
   status: StoreStatus;
   activePromotions: Promotion[];
+  liveMenuSummary?: string;
   onOpenCart: () => void;
 }
 
@@ -38,6 +39,7 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
   cartCount,
   status,
   activePromotions,
+  liveMenuSummary,
   onOpenCart,
 }: FloatingStackAndChatProps) {
   const [chatOpen, setChatOpen] = useState(false);
@@ -130,6 +132,7 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
             messages: recentMessages,
             status: statusContext,
             promocoesAtivas: promoSummaries,
+            ...(liveMenuSummary ? { cardapio: liveMenuSummary } : {}),
           }),
           signal: controller.signal,
         });
@@ -181,7 +184,7 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
         }
       }
     },
-    [isTyping, activePromotions, status]
+    [isTyping, activePromotions, status, liveMenuSummary]
   );
 
   const handleSubmit = (e: React.FormEvent) => {

@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import extrairPromocaoHandler from './api/extrair-promocao.ts';
+import extrairCardapioHandler from './api/extrair-cardapio.ts';
 import chatAtendenteHandler from './api/chat-atendente.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,6 +21,13 @@ async function startServer() {
     express.json({ limit: '1mb' }),
     (req, res) => {
       void extrairPromocaoHandler(req, res);
+    }
+  );
+  app.all(
+    '/api/extrair-cardapio',
+    express.json({ limit: '1mb' }),
+    (req, res) => {
+      void extrairCardapioHandler(req, res);
     }
   );
   app.all(

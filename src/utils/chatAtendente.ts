@@ -42,6 +42,7 @@ export interface ChatStoreStatusContext {
   currentTimeFormatted: string;
   closesAt: string | null;
   nextOpenText: string | null;
+  liveMenuContext?: string;
 }
 
 export interface ValidatedChatRequest {
@@ -217,6 +218,18 @@ export function validateChatRequestBody(
     }
   }
 
+  // Optional live menu context from Cloud Firestore (sanitized multiline plain text)
+  if (typeof record.cardapio === 'string') {
+    const cleanMenu = record.cardapio
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .trim()
+      .slice(0, 6000);
+    if (cleanMenu.length >= 10) {
+      status = { ...status, liveMenuContext: cleanMenu };
+    }
+  }
+
   return {
     valid: true,
     data: {
@@ -345,7 +358,9 @@ export function buildAtendenteSystemInstruction(
     promosSection,
     '',
     'CARDÁPIO REAL COMPLETO E PREÇOS ATUAIS:',
-    CACHED_MENU_CONTEXT,
+    status.liveMenuContext && status.liveMenuContext.trim()
+      ? status.liveMenuContext
+      : CACHED_MENU_CONTEXT,
   ].join('\n');
 }
 

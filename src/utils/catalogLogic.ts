@@ -40,6 +40,7 @@ export type PaymentMethod =
 export interface CheckoutFormData {
   fulfillment: FulfillmentType;
   customerName: string;
+  customerWhatsapp?: string;
   address: string;
   paymentMethod: PaymentMethod;
   needsChange: boolean;
@@ -48,7 +49,7 @@ export interface CheckoutFormData {
 
 export interface SearchResultEntry {
   kind: 'burger' | 'simple';
-  categoryGroup: 'Hambúrgueres' | 'Porções' | 'Bebidas' | 'Molhos & Adicionais';
+  categoryGroup: string;
   id: string;
   name: string;
   price: number;
@@ -170,8 +171,11 @@ export function getAllSearchableItems(): SearchResultEntry[] {
   return entries;
 }
 
-export function filterCatalogItems(query: string): SearchResultEntry[] {
-  const all = getAllSearchableItems();
+export function filterCatalogItems(
+  query: string,
+  customEntries?: ReadonlyArray<SearchResultEntry>
+): SearchResultEntry[] {
+  const all = customEntries ? [...customEntries] : getAllSearchableItems();
   const normalizedQuery = normalizeText(query);
   if (!normalizedQuery) return all;
 
@@ -183,12 +187,38 @@ export function filterCatalogItems(query: string): SearchResultEntry[] {
 
 export function validateCheckoutForm(
   form: CheckoutFormData,
-  subtotal: number
+  subtotal: number,
+  options?: { requireWhatsapp?: boolean }
 ): { valid: boolean; errors: Partial<Record<keyof CheckoutFormData, string>> } {
   const errors: Partial<Record<keyof CheckoutFormData, string>> = {};
 
   if (!form.customerName.trim()) {
     errors.customerName = 'Informe seu nome para identificar o pedido.';
+  }
+
+  const shouldCheckWhatsapp =
+    options?.requireWhatsapp === true || form.customerWhatsapp !== undefined;
+  if (shouldCheckWhatsapp) {
+    const rawDigits = (form.customerWhatsapp ?? '').replace(/\D/g, '');
+    const normalized =
+      (rawDigits.length === 12 || rawDigits.length === 13) &&
+      rawDigits.startsWith('55')
+        ? rawDigits.slice(2)
+        : rawDigits;
+    const ddd = Number(normalized.slice(0, 2));
+    const isRepeated = /^(\d)\1+$/.test(normalized);
+    const validPhone =
+      (normalized.length === 10 || normalized.length === 11) &&
+      !isRepeated &&
+      Number.isInteger(ddd) &&
+      ddd >= 11 &&
+      ddd <= 99 &&
+      (normalized.length !== 11 || normalized[2] === '9');
+
+    if (!validPhone) {
+      errors.customerWhatsapp =
+        'Informe seu WhatsApp com DDD (ex.: (81) 99999-9999).';
+    }
   }
 
   if (form.fulfillment === 'delivery' && !form.address.trim()) {
@@ -213,12 +243,17 @@ export function validateCheckoutForm(
 
 export function buildWhatsAppOrderMessage(
   items: CartItem[],
-  form: CheckoutFormData
+  form: CheckoutFormData,
+  orderCode?: string
 ): string {
   const subtotal = getCartSubtotal(items);
   const lines: string[] = [];
 
-  lines.push(`*NOVO PEDIDO — ${BRAND.fullName}*`);
+  lines.push(
+    orderCode
+      ? `*NOVO PEDIDO ${orderCode} — ${BRAND.fullName}*`
+      : `*NOVO PEDIDO — ${BRAND.fullName}*`
+  );
   lines.push('');
   lines.push('*Itens do pedido:*');
 
@@ -254,6 +289,9 @@ export function buildWhatsAppOrderMessage(
     }`
   );
   lines.push(`*Cliente:* ${form.customerName.trim()}`);
+  if (form.customerWhatsapp && form.customerWhatsapp.trim()) {
+    lines.push(`*WhatsApp:* ${form.customerWhatsapp.trim()}`);
+  }
 
   if (form.fulfillment === 'delivery') {
     lines.push(`*Endereço:* ${form.address.trim()}`);

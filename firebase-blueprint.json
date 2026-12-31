@@ -73,6 +73,88 @@
         "ordem",
         "criadoEm"
       ]
+    },
+    "Categoria": {
+      "title": "Categoria",
+      "description": "Categoria do cardapio exibida no site publico e no Painel Admin da Arcon Burguer.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cor": { "type": "string", "maxLength": 20 },
+        "ordem": { "type": "number" },
+        "criadoEm": { "type": "string", "format": "date-time" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nome", "slug", "ordem"]
+    },
+    "ItemCardapio": {
+      "title": "ItemCardapio",
+      "description": "Item do cardapio da Arcon Burguer sincronizado em tempo real com o site e o Atendente Arcon.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "descricao": { "type": "string", "maxLength": 500 },
+        "preco": { "type": "number" },
+        "categoriaId": { "type": "string", "maxLength": 128 },
+        "categoriaNome": { "type": "string", "maxLength": 80 },
+        "imagemUrl": { "type": "string", "maxLength": 350000 },
+        "ativo": { "type": "boolean" },
+        "ordem": { "type": "number" },
+        "criadoEm": { "type": "string", "format": "date-time" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nome", "preco", "categoriaId", "ativo", "ordem"]
+    },
+    "Mesa": {
+      "title": "Mesa",
+      "description": "Mesa individual ou mesa conjunta (plug-in) com link e QR Code exclusivos da Arcon Burguer.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "numero": { "type": "number" },
+        "tipo": { "type": "string", "enum": ["individual", "conjunta"] },
+        "mesasOriginaisIds": { "type": "array", "items": { "type": "string" } },
+        "mesasOriginaisNomes": { "type": "array", "items": { "type": "string" } },
+        "ativa": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nome", "tipo", "ativa"]
+    },
+    "Pedido": {
+      "title": "Pedido",
+      "description": "Pedido local (Mesa / Mesa Conjunta) ou Delivery sincronizado em tempo real na Comanda Geral.",
+      "type": "object",
+      "properties": {
+        "codigo": { "type": "string", "maxLength": 24 },
+        "tipo": { "type": "string", "enum": ["local", "delivery"] },
+        "mesaId": { "type": "string", "maxLength": 128 },
+        "mesaNome": { "type": "string", "maxLength": 100 },
+        "clienteNome": { "type": "string", "maxLength": 120 },
+        "whatsappCliente": { "type": "string", "maxLength": 30 },
+        "whatsappNormalizado": { "type": "string", "maxLength": 15 },
+        "endereco": { "type": "string", "maxLength": 400 },
+        "formaPagamento": { "type": "string", "maxLength": 60 },
+        "total": { "type": "number" },
+        "statusConfirmacao": {
+          "type": "string",
+          "enum": ["aguardando_confirmacao", "confirmado", "cancelado"]
+        },
+        "statusCozinha": {
+          "type": "string",
+          "enum": ["aguardando", "na_fila", "preparando", "pronto", "entregue"]
+        },
+        "solicitacaoAlteracao": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "codigo",
+        "tipo",
+        "total",
+        "statusConfirmacao",
+        "statusCozinha",
+        "solicitacaoAlteracao"
+      ]
     }
   },
   "firestore": {
@@ -81,6 +163,31 @@
         "$ref": "#/entities/Promocao"
       },
       "description": "Colecao publica para leitura de promocoes da Arcon Burguer, com escrita restrita a usuarios autenticados no Painel Admin."
+    },
+    "/categorias/{categoriaId}": {
+      "schema": {
+        "$ref": "#/entities/Categoria"
+      },
+      "description": "Colecao publica de categorias do cardapio, com escrita restrita a usuarios autenticados."
+    },
+    "/cardapio/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/ItemCardapio"
+      },
+      "description": "Colecao publica de itens do cardapio, com escrita restrita a usuarios autenticados."
+    },
+    "/mesas/{mesaId}": {
+      "schema": {
+        "$ref": "#/entities/Mesa"
+      },
+      "description": "Colecao de mesas individuais e mesas conjuntas com leitura publica para validacao de QR Code e escrita autenticada."
+    },
+    "/pedidos/{pedidoId}": {
+      "schema": {
+        "$ref": "#/entities/Pedido"
+      },
+      "description": "Colecao de pedidos locais e Delivery sincronizados em tempo real na Comanda Geral."
     }
   }
 }
+

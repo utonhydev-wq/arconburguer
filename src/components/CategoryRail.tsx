@@ -1,20 +1,52 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { CATEGORIES, CategoryId } from '../data/menuData';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CATEGORIES } from '../data/menuData';
+import { MenuCategoryDoc } from '../utils/menuAdminLogic';
 
-const ORDERED_CATEGORIES: readonly CategoryId[] = [
-  'hamburgueres',
-  'porcoes',
-  'bebidas',
-  'molhos',
-];
+interface CategoryRailProps {
+  categories?: MenuCategoryDoc[];
+}
+
+interface RailCategory {
+  id: string;
+  label: string;
+  shortLabel: string;
+  color: 'orange' | 'blue' | 'slate';
+}
+
+function toShortLabel(name: string): string {
+  if (/hamb[uú]rguer/i.test(name)) return 'Burgers';
+  const trimmed = name.trim();
+  return trimmed.length > 9 ? `${trimmed.slice(0, 8)}…` : trimmed;
+}
 
 /**
  * Isolated vertical ScrollSpy CategoryRail.
  * Uses a single passive scroll/resize rAF loop for deterministic visibility
  * and active section tracking without re-rendering catalog cards.
  */
-export const CategoryRail = memo(function CategoryRail() {
-  const [activeCategory, setActiveCategory] = useState<CategoryId>('hamburgueres');
+export const CategoryRail = memo(function CategoryRail({
+  categories,
+}: CategoryRailProps) {
+  const railCategories = useMemo<RailCategory[]>(() => {
+    if (categories && categories.length > 0) {
+      return categories.map((cat) => ({
+        id: cat.id,
+        label: cat.nome,
+        shortLabel: toShortLabel(cat.nome),
+        color: cat.cor,
+      }));
+    }
+    return CATEGORIES.map((c) => ({
+      id: c.id,
+      label: c.label,
+      shortLabel: c.shortLabel,
+      color: c.color,
+    }));
+  }, [categories]);
+
+  const [activeCategory, setActiveCategory] = useState<string>(
+    railCategories[0]?.id ?? 'hamburgueres'
+  );
   const [isVisible, setIsVisible] = useState(false);
   const isProgrammaticScrollRef = useRef(false);
   const scrollLockTimerRef = useRef<number | null>(null);
@@ -24,14 +56,18 @@ export const CategoryRail = memo(function CategoryRail() {
     const container = document.getElementById('catalogo-categorias');
     if (!container) return;
 
-    // Cache section nodes once on mount to avoid per-frame DOM lookups
-    const sections = ORDERED_CATEGORIES.map((id) => ({
-      id,
-      el: document.getElementById(`cat-${id}`),
-    })).filter((item): item is { id: CategoryId; el: HTMLElement } => item.el !== null);
+    const orderedIds = railCategories.map((c) => c.id);
+    const sections = orderedIds
+      .map((id) => ({
+        id,
+        el: document.getElementById(`cat-${id}`),
+      }))
+      .filter((item): item is { id: string; el: HTMLElement } => item.el !== null);
 
-    const bebidasEl = sections.find((s) => s.id === 'bebidas')?.el ?? null;
-    const molhosEl = sections.find((s) => s.id === 'molhos')?.el ?? null;
+    if (sections.length === 0) return;
+
+    const lastSection = sections[sections.length - 1];
+    const prevSection = sections.length > 1 ? sections[sections.length - 2] : null;
 
     let rafId = 0;
 
@@ -48,7 +84,7 @@ export const CategoryRail = memo(function CategoryRail() {
       if (isProgrammaticScrollRef.current) return;
 
       const probeY = vh * 0.35;
-      let nextActive: CategoryId = ORDERED_CATEGORIES[0];
+      let nextActive: string = sections[0].id;
 
       for (let i = 0; i < sections.length; i++) {
         if (sections[i].el.getBoundingClientRect().top <= probeY) {
@@ -56,17 +92,17 @@ export const CategoryRail = memo(function CategoryRail() {
         }
       }
 
-      // Specific rule so the last category (molhos) never stays stuck on bebidas
-      if (molhosEl && bebidasEl) {
-        const molhosRect = molhosEl.getBoundingClientRect();
-        const bebidasRect = bebidasEl.getBoundingClientRect();
-        const nearCatalogEnd = containerRect.bottom <= vh * 1.05 && molhosRect.top <= vh * 0.7;
+      // Specific rule so the last category never stays stuck on the previous one
+      if (lastSection && prevSection) {
+        const lastRect = lastSection.el.getBoundingClientRect();
+        const prevRect = prevSection.el.getBoundingClientRect();
+        const nearCatalogEnd = containerRect.bottom <= vh * 1.05 && lastRect.top <= vh * 0.7;
 
         if (
-          (molhosRect.top <= vh * 0.55 && bebidasRect.bottom <= vh * 0.55) ||
+          (lastRect.top <= vh * 0.55 && prevRect.bottom <= vh * 0.55) ||
           nearCatalogEnd
         ) {
-          nextActive = 'molhos';
+          nextActive = lastSection.id;
         }
       }
 
@@ -105,9 +141,9 @@ export const CategoryRail = memo(function CategoryRail() {
         window.clearTimeout(scrollCorrectTimerRef.current);
       }
     };
-  }, []);
+  }, [railCategories]);
 
-  const handleSelect = useCallback((id: CategoryId) => {
+  const handleSelect = useCallback((id: string) => {
     setActiveCategory(id);
     if (scrollLockTimerRef.current) {
       window.clearTimeout(scrollLockTimerRef.current);
@@ -155,7 +191,7 @@ export const CategoryRail = memo(function CategoryRail() {
           data-testid="category-rail-mobile"
           className="md:hidden w-[26px] py-1.5 px-[3px] rounded-full bg-[#0F172A]/90 border border-white/10 flex flex-col items-center gap-2.5 transform-gpu shadow-md"
         >
-          {CATEGORIES.map((cat) => {
+          {railCategories.map((cat) => {
             const isActive = activeCategory === cat.id;
             return isActive ? (
               <button
@@ -191,7 +227,7 @@ export const CategoryRail = memo(function CategoryRail() {
           data-testid="category-rail-desktop"
           className="hidden md:flex flex-col gap-1.5 p-2 rounded-2xl bg-white/95 dark:bg-[#0F172A]/95 border border-slate-200 dark:border-white/10 shadow-xl min-w-[144px]"
         >
-          {CATEGORIES.map((cat) => {
+          {railCategories.map((cat) => {
             const isActive = activeCategory === cat.id;
             const activeDot =
               cat.color === 'blue'
