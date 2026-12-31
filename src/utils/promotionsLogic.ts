@@ -14,7 +14,6 @@ export interface Promotion {
   dataFim: string | null;
   ordem: number;
   criadoEm?: number;
-  isFallback?: boolean;
 }
 
 export interface PromotionDraft {
@@ -56,49 +55,20 @@ export const PROMOCAO_LIMITS = {
   ORDEM_MAX: 10000,
 } as const;
 
-export const OFFICIAL_PROMO_PRESETS = [
-  {
-    label: 'Arte — Promoção de Fim de Ano (R$ 20,00)',
-    url: '/assets/aistudio/image_c97aea4e.png',
-  },
-  {
-    label: 'Arte — Promoção R$ 15,00 (R-410 / R-134b / R-32)',
-    url: '/assets/aistudio/image_1c962098.png',
-  },
-] as const;
-
-export const DEFAULT_PROMOTIONS: Promotion[] = [
-  {
-    id: 'promo-fim-de-ano',
-    titulo: 'Promoção de Fim de Ano',
-    descricao:
-      'Rei das Curvas e Vácuo — De R$ 32,00 por apenas R$ 20,00 cada.',
-    precoOriginal: 32,
-    precoPromocional: 20,
-    imagemUrl: '/assets/aistudio/image_c97aea4e.png',
+export function createEmptyPromotionDraft(nextOrder = 1): PromotionDraft {
+  return {
+    titulo: '',
+    descricao: '',
+    precoOriginalText: '',
+    precoPromocionalText: '',
+    imagemUrl: '',
     ativa: true,
     agendada: false,
-    dataInicio: null,
-    dataFim: null,
-    ordem: 1,
-    isFallback: true,
-  },
-  {
-    id: 'promo-15-reais',
-    titulo: 'Promoção R$ 15,00',
-    descricao:
-      'R-410 com Bacon, R-134b com Ovo e R-32 com Calabresa (Molho padrão: Maionese Caseira e Barbecue • Não possui adicional) — R$ 15,00 cada.',
-    precoOriginal: null,
-    precoPromocional: 15,
-    imagemUrl: '/assets/aistudio/image_1c962098.png',
-    ativa: true,
-    agendada: false,
-    dataInicio: null,
-    dataFim: null,
-    ordem: 2,
-    isFallback: true,
-  },
-];
+    dataInicio: '',
+    dataFim: '',
+    ordemText: String(nextOrder),
+  };
+}
 
 /**
  * Returns current wall-clock key in America/Sao_Paulo as "YYYY-MM-DDTHH:mm"
@@ -296,7 +266,10 @@ export function validatePromotionDraft(draft: PromotionDraft): {
   }
 
   if (!imagemUrl) {
-    return { valid: false, error: 'Envie uma foto ou selecione uma imagem para a promoção.' };
+    return {
+      valid: false,
+      error: 'Envie uma foto do aparelho ou cole o link de uma imagem para a promoção.',
+    };
   }
   if (imagemUrl.length > PROMOCAO_LIMITS.IMAGEM_URL_MAX) {
     return {

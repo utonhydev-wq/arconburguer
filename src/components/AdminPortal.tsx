@@ -18,11 +18,11 @@ import { auth } from '../lib/firebase';
 import { formatBRL } from '../utils/catalogLogic';
 import {
   compressPromoImage,
+  createEmptyPromotionDraft,
   formatBrasiliaDateBR,
   formatFileSizeKB,
   formatNumberToBRLInput,
   getPromotionScheduleState,
-  OFFICIAL_PROMO_PRESETS,
   Promotion,
   PromotionDraft,
   translateAuthError,
@@ -78,7 +78,6 @@ interface AdminPortalProps {
   onUpdatePromocao: (id: string, payload: ValidatedPromotionPayload) => Promise<void>;
   onTogglePromocao: (id: string, nextAtiva: boolean) => Promise<void>;
   onDeletePromocao: (id: string) => Promise<void>;
-  onSeedDefaults: () => Promise<void>;
   onNotify: (message: string) => void;
 }
 
@@ -91,20 +90,6 @@ const FILTER_OPTIONS: CustomSelectOption<AdminFilter>[] = [
   { value: 'agendadas', label: 'Com agendamento' },
 ];
 
-function createEmptyDraft(nextOrder: number): PromotionDraft {
-  return {
-    titulo: '',
-    descricao: '',
-    precoOriginalText: '',
-    precoPromocionalText: '',
-    imagemUrl: OFFICIAL_PROMO_PRESETS[0].url,
-    ativa: true,
-    agendada: false,
-    dataInicio: '',
-    dataFim: '',
-    ordemText: String(nextOrder),
-  };
-}
 
 function promotionToDraft(promo: Promotion): PromotionDraft {
   return {
@@ -135,7 +120,6 @@ export const AdminPortal = memo(function AdminPortal({
   onUpdatePromocao,
   onTogglePromocao,
   onDeletePromocao,
-  onSeedDefaults,
   onNotify,
 }: AdminPortalProps) {
   const [user, setUser] = useState<User | null>(auth.currentUser);
@@ -151,14 +135,13 @@ export const AdminPortal = memo(function AdminPortal({
   // Panel State
   const [filter, setFilter] = useState<AdminFilter>('todas');
   const [signingOut, setSigningOut] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Modal State
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPromo, setEditingPromo] = useState<Promotion | null>(null);
-  const [draft, setDraft] = useState<PromotionDraft>(() => createEmptyDraft(1));
+  const [draft, setDraft] = useState<PromotionDraft>(() => createEmptyPromotionDraft(1));
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [compressingImage, setCompressingImage] = useState(false);
@@ -374,7 +357,7 @@ export const AdminPortal = memo(function AdminPortal({
   const openCreateModal = useCallback(() => {
     cancelActiveAIExtraction();
     setEditingPromo(null);
-    setDraft(createEmptyDraft(firestorePromotions.length + 1));
+    setDraft(createEmptyPromotionDraft(firestorePromotions.length + 1));
     setFormError(null);
     setImageFeedback(null);
     setAiFeedback(null);
@@ -572,18 +555,6 @@ export const AdminPortal = memo(function AdminPortal({
     }
   }, [deleteTarget, onDeletePromocao, onNotify]);
 
-  const handleSeedInitial = useCallback(async () => {
-    setSeeding(true);
-    setActionError(null);
-    try {
-      await onSeedDefaults();
-      onNotify('As 2 promoções iniciais foram publicadas.');
-    } catch {
-      setActionError('Não foi possível publicar as promoções iniciais agora.');
-    } finally {
-      setSeeding(false);
-    }
-  }, [onSeedDefaults, onNotify]);
 
   const stats = useMemo(() => {
     let activeNow = 0;
@@ -934,28 +905,25 @@ export const AdminPortal = memo(function AdminPortal({
             Carregando promoções...
           </div>
         ) : firestorePromotions.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111827] card-brasa-gelo p-6 sm:p-8 text-center">
+          <div
+            data-testid="admin-empty-promotions"
+            className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111827] card-brasa-gelo p-6 sm:p-8 text-center"
+          >
             <h2 className="font-display text-2xl font-extrabold uppercase text-slate-900 dark:text-white">
-              Comece a gerenciar suas promoções
+              Nenhuma promoção cadastrada
             </h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
-              O site está exibindo as 2 promoções de exemplo. Você pode publicá-las na sua conta para editar, pausar ou agendar, ou criar uma nova promoção do zero.
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Crie sua primeira promoção para exibi-la em tempo real no cardápio.
             </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-5 flex items-center justify-center">
               <button
                 type="button"
-                disabled={seeding}
-                onClick={handleSeedInitial}
-                className="min-h-[46px] px-5 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
-              >
-                {seeding ? 'Publicando...' : 'Publicar as 2 promoções iniciais'}
-              </button>
-              <button
-                type="button"
+                data-testid="admin-empty-create-btn"
                 onClick={openCreateModal}
-                className="min-h-[46px] px-5 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-slate-800 dark:text-white text-sm font-semibold transition-colors cursor-pointer"
+                className="min-h-[48px] px-6 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md shadow-[#FF5A00]/25 transition-colors cursor-pointer"
               >
-                Criar do zero
+                <PlusIcon className="w-4 h-4 shrink-0" />
+                <span>Nova Promoção</span>
               </button>
             </div>
           </div>
@@ -1233,30 +1201,6 @@ export const AdminPortal = memo(function AdminPortal({
                           className="sr-only"
                         />
                       </label>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {OFFICIAL_PROMO_PRESETS.map((preset, idx) => (
-                          <button
-                            key={preset.url}
-                            type="button"
-                            onClick={() => {
-                              cancelActiveAIExtraction();
-                              setImageFeedback(null);
-                              setAiFeedback(null);
-                              setAiError(null);
-                              setFormError(null);
-                              setDraft((prev) => ({ ...prev, imagemUrl: preset.url }));
-                            }}
-                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
-                              draft.imagemUrl === preset.url
-                                ? 'border-[#FF5A00] bg-[#FF5A00]/15 text-[#EA580C] dark:text-[#FF5A00]'
-                                : 'border-slate-200 dark:border-white/15 text-slate-600 dark:text-slate-300'
-                            }`}
-                          >
-                            Arte oficial {idx + 1}
-                          </button>
-                        ))}
-                      </div>
                     </div>
                   </div>
 

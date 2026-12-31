@@ -59,7 +59,6 @@ function AppContent() {
     updatePromocao,
     togglePromocaoAtiva,
     deletePromocao,
-    seedDefaultPromotions,
   } = usePromotions();
 
   const [viewMode, setViewMode] = useState<AppViewMode>(readInitialViewMode);
@@ -240,7 +239,6 @@ function AppContent() {
             onUpdatePromocao={updatePromocao}
             onTogglePromocao={togglePromocaoAtiva}
             onDeletePromocao={deletePromocao}
-            onSeedDefaults={seedDefaultPromotions}
             onNotify={showToast}
           />
         </main>

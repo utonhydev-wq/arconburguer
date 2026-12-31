@@ -14,7 +14,6 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
-  DEFAULT_PROMOTIONS,
   getVisiblePromotions,
   Promotion,
   ValidatedPromotionPayload,
@@ -50,7 +49,6 @@ function mapDocToPromotion(id: string, data: Record<string, unknown>): Promotion
     dataFim: typeof data.dataFim === 'string' ? data.dataFim : null,
     ordem: typeof data.ordem === 'number' && Number.isFinite(data.ordem) ? data.ordem : 1,
     criadoEm,
-    isFallback: false,
   };
 }
 
@@ -91,7 +89,7 @@ export function usePromotions() {
         try {
           handleFirestoreError(error, OperationType.LIST, COLLECTION_PATH);
         } catch {
-          // Keep storefront functional with initial default promotions if offline/denied
+          // Keep storefront clean without fictional promotions if offline/denied
         }
       }
     );
@@ -99,15 +97,10 @@ export function usePromotions() {
     return unsubscribe;
   }, []);
 
-  // Public storefront uses live Firestore promotions once any exist; falls back to the 2 initial examples while empty
-  const effectivePromotions = useMemo(() => {
-    if (firestorePromotions.length > 0) return firestorePromotions;
-    return DEFAULT_PROMOTIONS;
-  }, [firestorePromotions]);
-
+  // Public storefront displays strictly active promotions registered in Firestore
   const activePromotions = useMemo(
-    () => getVisiblePromotions(effectivePromotions, nowTick),
-    [effectivePromotions, nowTick]
+    () => getVisiblePromotions(firestorePromotions, nowTick),
+    [firestorePromotions, nowTick]
   );
 
   const createPromocao = useCallback(async (payload: ValidatedPromotionPayload) => {
@@ -176,23 +169,6 @@ export function usePromotions() {
     }
   }, []);
 
-  const seedDefaultPromotions = useCallback(async () => {
-    for (const item of DEFAULT_PROMOTIONS) {
-      await createPromocao({
-        titulo: item.titulo,
-        descricao: item.descricao,
-        precoOriginal: item.precoOriginal,
-        precoPromocional: item.precoPromocional,
-        imagemUrl: item.imagemUrl,
-        ativa: item.ativa,
-        agendada: item.agendada,
-        dataInicio: item.dataInicio,
-        dataFim: item.dataFim,
-        ordem: item.ordem,
-      });
-    }
-  }, [createPromocao]);
-
   return {
     firestorePromotions,
     activePromotions,
@@ -203,6 +179,5 @@ export function usePromotions() {
     updatePromocao,
     togglePromocaoAtiva,
     deletePromocao,
-    seedDefaultPromotions,
   };
 }

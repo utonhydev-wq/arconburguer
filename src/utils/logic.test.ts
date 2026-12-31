@@ -11,10 +11,11 @@ import {
   validateCheckoutForm,
 } from './catalogLogic';
 import { generateAssistantReply } from './assistantLogic';
+import * as promotionsLogic from './promotionsLogic';
 import {
   buildPromotionWhatsAppUrl,
   computeProportionalSize,
-  DEFAULT_PROMOTIONS,
+  createEmptyPromotionDraft,
   estimateDataUrlBytes,
   formatBrasiliaDateBR,
   formatFileSizeKB,
@@ -204,17 +205,68 @@ test('assistantLogic: answers live hours, pressure scale, and honest delivery fe
   assert.match(feeReply.text, /confirmada no WhatsApp conforme o seu endereço/i);
 });
 
+test('promotionsLogic: no preset arts or fallback promotions, empty draft has blank photo, and empty Firestore hides carousel', () => {
+  assert.equal('DEFAULT_PROMOTIONS' in promotionsLogic, false);
+  assert.equal('OFFICIAL_PROMO_PRESETS' in promotionsLogic, false);
+
+  // Empty Firestore must yield zero active promotions (no hardcoded examples)
+  assert.deepEqual(getVisiblePromotions([], spDate('2026-12-30T19:00:00')), []);
+
+  // New promotion draft starts with empty photo field (no default /assets/aistudio image)
+  const emptyDraft = createEmptyPromotionDraft(1);
+  assert.equal(emptyDraft.imagemUrl, '');
+  assert.equal(emptyDraft.titulo, '');
+  assert.equal(emptyDraft.ativa, true);
+  assert.equal(emptyDraft.ordemText, '1');
+
+  // Submitting without photo fails with clear Portuguese validation
+  const missingPhoto = validatePromotionDraft({
+    ...emptyDraft,
+    titulo: 'Combo Especial',
+    precoPromocionalText: '20,00',
+  });
+  assert.equal(missingPhoto.valid, false);
+  assert.match(missingPhoto.error ?? '', /Envie uma foto/);
+});
+
 test('promotionsLogic: Brasilia schedule filtering hides paused, upcoming, and expired promos', () => {
   const now = spDate('2026-12-30T19:00:00');
+  const activePromoA: Promotion = {
+    id: 'promo-a',
+    titulo: 'Combo Brasa',
+    descricao: 'Hambúrguer na brasa + batata.',
+    precoOriginal: 32,
+    precoPromocional: 20,
+    imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
+    ativa: true,
+    agendada: false,
+    dataInicio: null,
+    dataFim: null,
+    ordem: 1,
+  };
+  const activePromoB: Promotion = {
+    id: 'promo-b',
+    titulo: 'Oferta da Noite',
+    descricao: 'Clássico especial.',
+    precoOriginal: null,
+    precoPromocional: 15,
+    imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
+    ativa: true,
+    agendada: false,
+    dataInicio: null,
+    dataFim: null,
+    ordem: 2,
+  };
   const sample: Promotion[] = [
-    ...DEFAULT_PROMOTIONS,
+    activePromoA,
+    activePromoB,
     {
       id: 'paused-1',
       titulo: 'Pausada',
       descricao: 'Nao aparece',
       precoOriginal: null,
       precoPromocional: 10,
-      imagemUrl: '/assets/aistudio/image_c97aea4e.png',
+      imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
       ativa: false,
       agendada: false,
       dataInicio: null,
@@ -227,7 +279,7 @@ test('promotionsLogic: Brasilia schedule filtering hides paused, upcoming, and e
       descricao: 'Dentro da janela',
       precoOriginal: 30,
       precoPromocional: 19.9,
-      imagemUrl: '/assets/aistudio/image_c97aea4e.png',
+      imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
       ativa: true,
       agendada: true,
       dataInicio: '2026-12-30T18:00',
@@ -240,7 +292,7 @@ test('promotionsLogic: Brasilia schedule filtering hides paused, upcoming, and e
       descricao: 'Ainda nao comecou',
       precoOriginal: null,
       precoPromocional: 15,
-      imagemUrl: '/assets/aistudio/image_1c962098.png',
+      imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
       ativa: true,
       agendada: true,
       dataInicio: '2026-12-31T18:00',
@@ -253,7 +305,7 @@ test('promotionsLogic: Brasilia schedule filtering hides paused, upcoming, and e
       descricao: 'Ja passou',
       precoOriginal: null,
       precoPromocional: 15,
-      imagemUrl: '/assets/aistudio/image_1c962098.png',
+      imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
       ativa: true,
       agendada: true,
       dataInicio: '2026-12-28T18:00',
@@ -270,7 +322,7 @@ test('promotionsLogic: Brasilia schedule filtering hides paused, upcoming, and e
   const visible = getVisiblePromotions(sample, now);
   assert.deepEqual(
     visible.map((p) => p.id),
-    ['sched-active', 'promo-fim-de-ano', 'promo-15-reais']
+    ['sched-active', 'promo-a', 'promo-b']
   );
 });
 
@@ -297,11 +349,11 @@ test('promotionsLogic: DD/MM/YYYY formatting, BRL parsing, draft validation, and
   assert.equal(invalid.valid, false);
 
   const valid = validatePromotionDraft({
-    titulo: 'Promoção de Fim de Ano',
+    titulo: 'Combo Especial Na Brasa',
     descricao: 'Rei das Curvas e Vácuo',
     precoOriginalText: '32,00',
     precoPromocionalText: '20,00',
-    imagemUrl: '/assets/aistudio/image_c97aea4e.png',
+    imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
     ativa: true,
     agendada: true,
     dataInicio: '2026-12-30T18:00',
@@ -312,9 +364,21 @@ test('promotionsLogic: DD/MM/YYYY formatting, BRL parsing, draft validation, and
   assert.equal(valid.payload?.precoOriginal, 32);
   assert.equal(valid.payload?.precoPromocional, 20);
 
-  const waUrl = buildPromotionWhatsAppUrl(DEFAULT_PROMOTIONS[0]);
+  const waUrl = buildPromotionWhatsAppUrl({
+    id: 'promo-wa-1',
+    titulo: 'Combo Especial Na Brasa',
+    descricao: 'Rei das Curvas e Vácuo',
+    precoOriginal: 32,
+    precoPromocional: 20,
+    imagemUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQ',
+    ativa: true,
+    agendada: false,
+    dataInicio: null,
+    dataFim: null,
+    ordem: 1,
+  });
   assert.match(waUrl, /^https:\/\/wa\.me\/558195394367\?text=/);
-  assert.match(decodeURIComponent(waUrl), /Promoção de Fim de Ano/);
+  assert.match(decodeURIComponent(waUrl), /Combo Especial Na Brasa/);
 });
 
 test('promotionsLogic: image compression config, file validation, and 900px proportional scaling', () => {
