@@ -1366,6 +1366,92 @@ test('api/recuperar-pin: enforces POST, locks strictly to owner email, validates
   }
 });
 
+test('metricsLogic: deleting an order from history immediately recalculates all KPIs, charts, and Local vs. Delivery split', () => {
+  const baseNow = Date.parse('2026-07-15T18:00:00Z'); // 15:00 Brasília
+  const makeOrder = (
+    id: string,
+    tipo: 'local' | 'delivery',
+    total: number,
+    createdAtIso: string
+  ): PedidoDoc => ({
+    id,
+    codigo: `#${id}`,
+    tipo,
+    mesaId: tipo === 'local' ? 'mesa-1' : null,
+    mesaNome: tipo === 'local' ? 'Mesa 01' : null,
+    mesaTipo: tipo === 'local' ? 'individual' : null,
+    clienteNome: 'Cliente',
+    whatsappCliente: '81999999999',
+    whatsappNormalizado: '5581999999999',
+    modalidadeDelivery: tipo === 'delivery' ? 'delivery' : null,
+    endereco: tipo === 'delivery' ? 'Rua Teste, 10' : '',
+    formaPagamento: 'pix',
+    trocoPara: '',
+    itens: [
+      {
+        itemId: 'p1',
+        name: 'Vácuo',
+        variantLabel: 'Triplo',
+        quantity: 1,
+        unitBasePrice: total,
+        extras: [],
+        lineTotal: total,
+      },
+    ],
+    total,
+    observacoesGerais: '',
+    statusConfirmacao: 'confirmado',
+    statusCozinha: 'entregue',
+    solicitacaoAlteracao: false,
+    solicitacaoAlteracaoEmMs: null,
+    createdAtMs: Date.parse(createdAtIso),
+    finalizadoAtMs: Date.parse(createdAtIso),
+  });
+
+  const initialOrders: PedidoDoc[] = [
+    makeOrder('del-today-1', 'delivery', 90, '2026-07-15T16:00:00Z'),
+    makeOrder('loc-today-2', 'local', 60, '2026-07-15T17:00:00Z'),
+    makeOrder('loc-yest-3', 'local', 100, '2026-07-14T16:00:00Z'),
+  ];
+
+  const afterDeletion = initialOrders.filter((o) => o.id !== 'del-today-1');
+
+  const filteredBefore = filterHistoryOrders(initialOrders, {
+    period: 'mes',
+    origin: 'todos',
+    nowMs: baseNow,
+  });
+  const kpisBefore = computeRevenueKPIs(initialOrders, filteredBefore, baseNow);
+  assert.equal(kpisBefore.hojeTotal, 150);
+  assert.equal(kpisBefore.mesTotal, 250);
+  assert.equal(kpisBefore.anoTotal, 250);
+
+  const filteredAfter = filterHistoryOrders(afterDeletion, {
+    period: 'mes',
+    origin: 'todos',
+    nowMs: baseNow,
+  });
+  const kpisAfter = computeRevenueKPIs(afterDeletion, filteredAfter, baseNow);
+  assert.equal(kpisAfter.hojeTotal, 60);
+  assert.equal(kpisAfter.hojePedidos, 1);
+  assert.equal(kpisAfter.ontemTotal, 100);
+  assert.equal(kpisAfter.semanaTotal, 160);
+  assert.equal(kpisAfter.mesTotal, 160);
+  assert.equal(kpisAfter.anoTotal, 160);
+  assert.equal(kpisAfter.faturamentoPeriodo, 160);
+  assert.equal(kpisAfter.ticketMedioMes, 80);
+
+  const splitAfter = computeOriginSplit(filteredAfter);
+  assert.equal(splitAfter.localTotal, 160);
+  assert.equal(splitAfter.deliveryTotal, 0);
+  assert.equal(splitAfter.localPct, 100);
+  assert.equal(splitAfter.deliveryPct, 0);
+
+  const series7dAfter = buildRevenueChartSeries(afterDeletion, '7d', baseNow);
+  assert.equal(series7dAfter[series7dAfter.length - 1].total, 60);
+  assert.equal(series7dAfter[series7dAfter.length - 1].orderCount, 1);
+});
+
 
 
 

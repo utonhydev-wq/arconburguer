@@ -202,14 +202,14 @@ export function useAdminPin(enabled: boolean) {
           message:
             data.error ||
             data.message ||
-            'O envio automático de e-mail não está configurado no servidor. Confirme a senha da conta abaixo para redefinir o PIN imediatamente.',
+            'O envio automático de e-mail não está configurado no servidor no momento. Tente novamente em instantes.',
         };
       } catch {
         return {
           sent: false,
           configured: false,
           message:
-            'Não foi possível contatar o serviço de e-mail agora. Confirme a senha da conta abaixo para redefinir o PIN na hora.',
+            'Não foi possível contatar o serviço de e-mail agora. Verifique sua conexão e tente novamente.',
         };
       }
     }, [pinState.pinHash]);
@@ -227,7 +227,7 @@ export function useAdminPin(enabled: boolean) {
       if (!check.valid) {
         if (check.reason === 'expired') {
           throw new Error(
-            'Código expirado ou inexistente. Solicite um novo código ou use a senha da conta.'
+            'Código expirado ou inexistente. Clique em "Reenviar código" para gerar um novo.'
           );
         }
         if (check.reason === 'invalid_format') {

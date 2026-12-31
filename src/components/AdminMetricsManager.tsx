@@ -1,13 +1,14 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
-import {
-  EmailAuthProvider,
-  reauthenticateWithCredential,
-  sendPasswordResetEmail,
-  User,
-} from 'firebase/auth';
-import { auth } from '../lib/firebase';
-import { useAdminPin } from '../hooks/useAdminPin';
+import { MoreVertical, Trash2 } from 'lucide-react';
 import { formatBRL } from '../utils/catalogLogic';
 import {
   getKitchenStatusMeta,
@@ -19,29 +20,24 @@ import {
   buildRevenueChartSeries,
   computeOriginSplit,
   computeRevenueKPIs,
-  DEFAULT_ADMIN_PIN,
   filterHistoryOrders,
   formatOrderHistoryDateTimeBR,
   getBrasiliaDateParts,
-  isValidPinFormat,
   MetricsOriginFilter,
   MetricsPeriodFilter,
-  OWNER_RECOVERY_EMAIL,
   RevenueChartPoint,
   RevenueChartRange,
-  sanitizePinInput,
 } from '../utils/metricsLogic';
-import { translateAuthError } from '../utils/promotionsLogic';
+import { PinKeyIcon, PinLockIcon } from './AdminPinGate';
 import { CloseIcon } from './BrandGraphics';
 import { CustomSelect, CustomSelectOption } from './CustomSelect';
 
 interface AdminMetricsManagerProps {
-  user: User;
   pedidos: PedidoDoc[];
   loadingPedidos: boolean;
-  isUnlocked: boolean;
-  onUnlock: () => void;
+  onOpenConfigPin: () => void;
   onLock: () => void;
+  onDeleteOrder: (pedidoId: string) => Promise<void>;
   onNotify: (message: string) => void;
 }
 
@@ -59,43 +55,6 @@ const ORIGIN_OPTIONS: CustomSelectOption<MetricsOriginFilter>[] = [
   { value: 'local', label: 'Local (Mesas)' },
   { value: 'delivery', label: 'Delivery' },
 ];
-
-function LockIcon({ className = 'w-5 h-5' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-    </svg>
-  );
-}
-
-function KeyIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <circle cx="7.5" cy="15.5" r="5.5" />
-      <path d="m21 2-9.6 9.6" />
-      <path d="m15.5 7.5 3 3L22 7l-3-3" />
-    </svg>
-  );
-}
 
 function formatCompactAxisBRL(value: number): string {
   if (value <= 0) return 'R$ 0';
@@ -322,57 +281,31 @@ const RevenueBarChart = memo(function RevenueBarChart({
 });
 
 export const AdminMetricsManager = memo(function AdminMetricsManager({
-  user,
   pedidos,
   loadingPedidos,
-  isUnlocked,
-  onUnlock,
+  onOpenConfigPin,
   onLock,
+  onDeleteOrder,
   onNotify,
 }: AdminMetricsManagerProps) {
-  const {
-    loadingPin,
-    checkPin,
-    saveNewPin,
-    resetPinToDefault,
-    requestEmailRecoveryCode,
-    verifyRecoveryCodeAndResetPin,
-    hasActiveRecoveryCode,
-  } = useAdminPin(Boolean(user));
-
-  // PIN Lock Form State
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState<string | null>(null);
-
-  // Recovery Modal / View State ("Esqueci meu PIN")
-  const [recoveryOpen, setRecoveryOpen] = useState(false);
-  const [masterPassword, setMasterPassword] = useState('');
-  const [recoveryNewPin, setRecoveryNewPin] = useState('');
-  const [recoveryConfirmPin, setRecoveryConfirmPin] = useState('');
-  const [recoveryBusy, setRecoveryBusy] = useState(false);
-  const [recoveryError, setRecoveryError] = useState<string | null>(null);
-  const [recoveryInfo, setRecoveryInfo] = useState<string | null>(null);
-
-  const [emailCodeBusy, setEmailCodeBusy] = useState(false);
-  const [emailCodeSentInfo, setEmailCodeSentInfo] = useState<string | null>(null);
-  const [emailCodeInput, setEmailCodeInput] = useState('');
-  const [codeNewPin, setCodeNewPin] = useState('');
-  const [codeConfirmPin, setCodeConfirmPin] = useState('');
-  const [resetEmailSending, setResetEmailSending] = useState(false);
-
-  // Configure PIN Modal (inside unlocked tab)
-  const [configModalOpen, setConfigModalOpen] = useState(false);
-  const [currentPinInput, setCurrentPinInput] = useState('');
-  const [newPinInput, setNewPinInput] = useState('');
-  const [confirmNewPinInput, setConfirmNewPinInput] = useState('');
-  const [configBusy, setConfigBusy] = useState(false);
-  const [configError, setConfigError] = useState<string | null>(null);
-  const [confirmRestoreDefault, setConfirmRestoreDefault] = useState(false);
-
   // Dashboard Filters & Chart Range
   const [periodFilter, setPeriodFilter] = useState<MetricsPeriodFilter>('mes');
   const [originFilter, setOriginFilter] = useState<MetricsOriginFilter>('todos');
   const [chartRange, setChartRange] = useState<RevenueChartRange>('7d');
+
+  // Portal 3-dot Action Menu & Delete Order Confirmation State
+  const [orderMenuTarget, setOrderMenuTarget] = useState<{
+    order: PedidoDoc;
+    anchorRect: DOMRect;
+  } | null>(null);
+  const orderMenuRef = useRef<HTMLDivElement | null>(null);
+  const [orderMenuCoords, setOrderMenuCoords] = useState<{ top: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
+  const [deleteOrderTarget, setDeleteOrderTarget] = useState<PedidoDoc | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState(false);
+  const [deleteOrderError, setDeleteOrderError] = useState<string | null>(null);
 
   const nowMs = Date.now();
   const currentMonthKey = useMemo(() => getBrasiliaDateParts(nowMs).monthKey, [nowMs]);
@@ -383,225 +316,79 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
     [pedidos, nowMs]
   );
 
-  // Escape closes modals
+  // Position 3-dot Portal menu inside viewport without clipping
+  useLayoutEffect(() => {
+    if (!orderMenuTarget) return;
+    const { anchorRect } = orderMenuTarget;
+    const menuWidth = 186;
+    const menuHeight = 58;
+    const margin = 12;
+
+    const left = Math.max(
+      margin,
+      Math.min(anchorRect.right - menuWidth, window.innerWidth - menuWidth - margin)
+    );
+    const fitsBelow = anchorRect.bottom + 6 + menuHeight <= window.innerHeight - margin;
+    const top = fitsBelow
+      ? anchorRect.bottom + 6
+      : Math.max(margin, anchorRect.top - menuHeight - 6);
+
+    setOrderMenuCoords({ top, left });
+  }, [orderMenuTarget]);
+
+  // Close 3-dot Portal menu on outside click / Escape / scroll / resize
   useEffect(() => {
-    if (!configModalOpen && !recoveryOpen) return;
+    if (!orderMenuTarget) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (orderMenuRef.current && orderMenuRef.current.contains(e.target as Node)) return;
+      setOrderMenuTarget(null);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (configModalOpen && !configBusy) setConfigModalOpen(false);
-      else if (recoveryOpen && !recoveryBusy && !emailCodeBusy) setRecoveryOpen(false);
+      if (e.key === 'Escape') setOrderMenuTarget(null);
+    };
+    const onScrollOrResize = () => setOrderMenuTarget(null);
+
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [orderMenuTarget]);
+
+  // Escape closes delete confirmation modal
+  useEffect(() => {
+    if (!deleteOrderTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletingOrder) {
+        setDeleteOrderTarget(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [configModalOpen, configBusy, recoveryOpen, recoveryBusy, emailCodeBusy]);
+  }, [deleteOrderTarget, deletingOrder]);
 
-  const handleUnlockSubmit = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!isValidPinFormat(pinInput)) {
-        setPinError('Digite os 4 números do seu PIN.');
-        return;
-      }
-      if (!checkPin(pinInput)) {
-        setPinError('PIN incorreto. Tente novamente ou clique em "Esqueci meu PIN".');
-        setPinInput('');
-        return;
-      }
-      setPinError(null);
-      setPinInput('');
-      onUnlock();
-    },
-    [pinInput, checkPin, onUnlock]
-  );
-
-  const openRecovery = useCallback(() => {
-    setRecoveryError(null);
-    setRecoveryInfo(null);
-    setEmailCodeSentInfo(null);
-    setMasterPassword('');
-    setRecoveryNewPin('');
-    setRecoveryConfirmPin('');
-    setEmailCodeInput('');
-    setCodeNewPin('');
-    setCodeConfirmPin('');
-    setRecoveryOpen(true);
-  }, []);
-
-  const handleReauthAndResetPin = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      setRecoveryError(null);
-      setRecoveryInfo(null);
-
-      const accountEmail = user.email || OWNER_RECOVERY_EMAIL;
-      if (!masterPassword.trim()) {
-        setRecoveryError('Digite a senha mestre da conta para confirmar sua identidade.');
-        return;
-      }
-      if (!isValidPinFormat(recoveryNewPin)) {
-        setRecoveryError('O novo PIN precisa ter exatamente 4 números.');
-        return;
-      }
-      if (recoveryNewPin !== recoveryConfirmPin) {
-        setRecoveryError('A confirmação do novo PIN não confere.');
-        return;
-      }
-
-      setRecoveryBusy(true);
-      try {
-        const credential = EmailAuthProvider.credential(
-          accountEmail,
-          masterPassword
-        );
-        await reauthenticateWithCredential(user, credential);
-        await saveNewPin(recoveryNewPin);
-        setRecoveryOpen(false);
-        setMasterPassword('');
-        setRecoveryNewPin('');
-        setRecoveryConfirmPin('');
-        onUnlock();
-        onNotify('PIN redefinido com sucesso e aba desbloqueada!');
-      } catch (err) {
-        setRecoveryError(translateAuthError(err));
-      } finally {
-        setRecoveryBusy(false);
-      }
-    },
-    [
-      user,
-      masterPassword,
-      recoveryNewPin,
-      recoveryConfirmPin,
-      saveNewPin,
-      onUnlock,
-      onNotify,
-    ]
-  );
-
-  const handleSendFirebasePasswordReset = useCallback(async () => {
-    setResetEmailSending(true);
-    setRecoveryError(null);
-    setRecoveryInfo(null);
+  const handleConfirmDeleteOrder = useCallback(async () => {
+    if (!deleteOrderTarget) return;
+    setDeletingOrder(true);
+    setDeleteOrderError(null);
     try {
-      await sendPasswordResetEmail(auth, OWNER_RECOVERY_EMAIL);
-      setRecoveryInfo(
-        `E-mail oficial de redefinição de senha enviado para ${OWNER_RECOVERY_EMAIL}.`
-      );
-    } catch (err) {
-      setRecoveryError(translateAuthError(err));
-    } finally {
-      setResetEmailSending(false);
-    }
-  }, []);
-
-  const handleRequestEmailCode = useCallback(async () => {
-    setEmailCodeBusy(true);
-    setRecoveryError(null);
-    setEmailCodeSentInfo(null);
-    try {
-      const result = await requestEmailRecoveryCode();
-      setEmailCodeSentInfo(result.message);
+      await onDeleteOrder(deleteOrderTarget.id);
+      const removedCode = deleteOrderTarget.codigo;
+      setDeleteOrderTarget(null);
+      onNotify(`Pedido ${removedCode} excluído e faturamento recalculado.`);
     } catch {
-      setRecoveryError(
-        'Não foi possível gerar o código agora. Use a confirmação pela senha da conta acima.'
+      setDeleteOrderError(
+        'Não foi possível excluir o pedido agora. Verifique sua conexão e tente novamente.'
       );
     } finally {
-      setEmailCodeBusy(false);
+      setDeletingOrder(false);
     }
-  }, [requestEmailRecoveryCode]);
-
-  const handleVerifyEmailCodeSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      setRecoveryError(null);
-      if (!isValidPinFormat(codeNewPin)) {
-        setRecoveryError('O novo PIN precisa ter exatamente 4 números.');
-        return;
-      }
-      if (codeNewPin !== codeConfirmPin) {
-        setRecoveryError('A confirmação do novo PIN não confere.');
-        return;
-      }
-      setRecoveryBusy(true);
-      try {
-        await verifyRecoveryCodeAndResetPin(emailCodeInput, codeNewPin);
-        setRecoveryOpen(false);
-        onUnlock();
-        onNotify('PIN redefinido pelo código temporário!');
-      } catch (err) {
-        setRecoveryError(
-          err instanceof Error
-            ? err.message
-            : 'Não foi possível validar o código agora.'
-        );
-      } finally {
-        setRecoveryBusy(false);
-      }
-    },
-    [
-      codeNewPin,
-      codeConfirmPin,
-      emailCodeInput,
-      verifyRecoveryCodeAndResetPin,
-      onUnlock,
-      onNotify,
-    ]
-  );
-
-  const openConfigModal = useCallback(() => {
-    setCurrentPinInput('');
-    setNewPinInput('');
-    setConfirmNewPinInput('');
-    setConfigError(null);
-    setConfirmRestoreDefault(false);
-    setConfigModalOpen(true);
-  }, []);
-
-  const handleChangePinSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      setConfigError(null);
-      if (!checkPin(currentPinInput)) {
-        setConfigError('O PIN atual informado está incorreto.');
-        return;
-      }
-      if (!isValidPinFormat(newPinInput)) {
-        setConfigError('O novo PIN precisa ter exatamente 4 números.');
-        return;
-      }
-      if (newPinInput !== confirmNewPinInput) {
-        setConfigError('A confirmação do novo PIN não confere.');
-        return;
-      }
-
-      setConfigBusy(true);
-      try {
-        await saveNewPin(newPinInput);
-        setConfigModalOpen(false);
-        onNotify('PIN de segurança alterado com sucesso.');
-      } catch {
-        setConfigError('Não foi possível salvar o novo PIN no Firestore agora.');
-      } finally {
-        setConfigBusy(false);
-      }
-    },
-    [currentPinInput, newPinInput, confirmNewPinInput, checkPin, saveNewPin, onNotify]
-  );
-
-  const handleRestoreDefaultPin = useCallback(async () => {
-    setConfigBusy(true);
-    setConfigError(null);
-    try {
-      await resetPinToDefault();
-      setConfirmRestoreDefault(false);
-      setConfigModalOpen(false);
-      onNotify(`PIN restaurado para o padrão (${DEFAULT_ADMIN_PIN}).`);
-    } catch {
-      setConfigError('Não foi possível restaurar o PIN padrão agora.');
-    } finally {
-      setConfigBusy(false);
-    }
-  }, [resetPinToDefault, onNotify]);
+  }, [deleteOrderTarget, onDeleteOrder, onNotify]);
 
   // Metrics Computations (always excluding canceled & pending-unconfirmed orders)
   const filteredOrders = useMemo(
@@ -669,327 +456,6 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
     };
   };
 
-  // --- LOCKED VIEW (PIN GATE) ---
-  if (!isUnlocked) {
-    return (
-      <div
-        key="metrics-locked"
-        data-testid="admin-metrics-pin-gate"
-        className="admin-tab-panel-enter py-4 sm:py-8 flex items-center justify-center"
-      >
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#111827] card-brasa-gelo p-6 sm:p-8 shadow-2xl">
-          <div className="flex flex-col items-center text-center">
-            <span className="w-12 h-12 rounded-2xl border border-[#FF5A00]/35 bg-[#FF5A00]/12 text-[#EA580C] dark:text-[#FF5A00] inline-flex items-center justify-center">
-              <LockIcon className="w-5 h-5" />
-            </span>
-            <h2 className="mt-4 font-display text-2xl sm:text-3xl font-extrabold uppercase tracking-wide text-slate-900 dark:text-white">
-              Histórico & Métricas
-            </h2>
-            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-              Acesso exclusivo do dono. Informe o PIN de 4 dígitos para visualizar o faturamento.
-            </p>
-          </div>
-
-          <form onSubmit={handleUnlockSubmit} className="mt-6 flex flex-col gap-4" noValidate>
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="admin-metrics-pin-input"
-                className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
-              >
-                PIN de 4 dígitos
-              </label>
-              <input
-                id="admin-metrics-pin-input"
-                data-testid="admin-metrics-pin-input"
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={4}
-                autoComplete="off"
-                autoFocus
-                value={pinInput}
-                onChange={(e) => {
-                  setPinInput(sanitizePinInput(e.target.value));
-                  if (pinError) setPinError(null);
-                }}
-                placeholder="••••"
-                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-[0.5em] font-bold text-base sm:text-sm text-slate-900 dark:text-white placeholder:tracking-widest placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#FF5A00]"
-              />
-            </div>
-
-            {pinError && (
-              <div
-                role="alert"
-                className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
-              >
-                {pinError}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loadingPin}
-              data-testid="admin-metrics-unlock-btn"
-              className="w-full min-h-[48px] rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] disabled:opacity-60 text-white text-sm font-bold tracking-wide shadow-md shadow-[#FF5A00]/25 transition-colors cursor-pointer"
-            >
-              {loadingPin ? 'Verificando...' : 'Desbloquear'}
-            </button>
-          </form>
-
-          <div className="mt-5 pt-4 border-t border-slate-100 dark:border-white/[0.06] flex justify-center">
-            <button
-              type="button"
-              data-testid="admin-metrics-forgot-pin-btn"
-              onClick={openRecovery}
-              className="min-h-[40px] px-3 rounded-lg text-xs sm:text-sm font-semibold text-[#0284C7] dark:text-[#38BDF8] hover:underline cursor-pointer"
-            >
-              Esqueci meu PIN
-            </button>
-          </div>
-        </div>
-
-        {/* Recovery Modal ("Esqueci meu PIN" linked to arconburguer@gmail.com) */}
-        {recoveryOpen &&
-          createPortal(
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Recuperar PIN de acesso"
-              className="fixed inset-0 z-[76] flex items-center justify-center p-4"
-            >
-              <div
-                onClick={() => !recoveryBusy && !emailCodeBusy && setRecoveryOpen(false)}
-                aria-hidden="true"
-                className="fixed inset-0 bg-slate-950/80"
-              />
-              <div className="sheet-panel-enter relative z-10 w-full max-w-md max-h-[90dvh] rounded-2xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#111827] shadow-2xl flex flex-col overflow-hidden">
-                <div className="shrink-0 px-5 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="font-display text-xl font-extrabold uppercase text-slate-900 dark:text-white">
-                      Recuperar PIN
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      Vinculado a {OWNER_RECOVERY_EMAIL}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={recoveryBusy || emailCodeBusy}
-                    onClick={() => setRecoveryOpen(false)}
-                    aria-label="Fechar"
-                    className="w-10 h-10 rounded-xl border border-slate-200 dark:border-white/12 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
-                  >
-                    <CloseIcon className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 flex flex-col gap-5">
-                  {recoveryError && (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
-                    >
-                      {recoveryError}
-                    </div>
-                  )}
-
-                  {recoveryInfo && (
-                    <div
-                      role="status"
-                      className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs sm:text-sm text-emerald-700 dark:text-emerald-300"
-                    >
-                      {recoveryInfo}
-                    </div>
-                  )}
-
-                  {/* Option 1: Instant Reset via Firebase Auth Master Password */}
-                  <form
-                    onSubmit={handleReauthAndResetPin}
-                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B1220] p-4 flex flex-col gap-3"
-                    noValidate
-                  >
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        1. Redefinir agora com a senha da conta
-                      </h4>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        Confirme a senha mestre de <strong>{user.email || OWNER_RECOVERY_EMAIL}</strong> para criar um novo PIN imediatamente.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor="recovery-master-pass"
-                        className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
-                      >
-                        Senha da conta admin
-                      </label>
-                      <input
-                        id="recovery-master-pass"
-                        type="password"
-                        autoComplete="current-password"
-                        value={masterPassword}
-                        onChange={(e) => setMasterPassword(e.target.value)}
-                        placeholder="Digite a senha do login"
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-base sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF5A00]"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor="recovery-new-pin"
-                          className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
-                        >
-                          Novo PIN
-                        </label>
-                        <input
-                          id="recovery-new-pin"
-                          type="password"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          maxLength={4}
-                          value={recoveryNewPin}
-                          onChange={(e) => setRecoveryNewPin(sanitizePinInput(e.target.value))}
-                          placeholder="4 dígitos"
-                          className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-widest text-base sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF5A00]"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor="recovery-confirm-pin"
-                          className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
-                        >
-                          Confirmar
-                        </label>
-                        <input
-                          id="recovery-confirm-pin"
-                          type="password"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          maxLength={4}
-                          value={recoveryConfirmPin}
-                          onChange={(e) =>
-                            setRecoveryConfirmPin(sanitizePinInput(e.target.value))
-                          }
-                          placeholder="Repita"
-                          className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-widest text-base sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF5A00]"
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={recoveryBusy}
-                      className="min-h-[44px] px-4 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] disabled:opacity-60 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
-                    >
-                      {recoveryBusy ? 'Validando...' : 'Confirmar senha e salvar novo PIN'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={resetEmailSending}
-                      onClick={() => void handleSendFirebasePasswordReset()}
-                      className="text-xs font-semibold text-[#0284C7] dark:text-[#38BDF8] hover:underline text-left cursor-pointer disabled:opacity-60"
-                    >
-                      {resetEmailSending
-                        ? 'Enviando e-mail do Firebase...'
-                        : `Esqueceu também a senha? Enviar link oficial do Firebase para ${OWNER_RECOVERY_EMAIL}`}
-                    </button>
-                  </form>
-
-                  {/* Option 2: Temporary 6-digit recovery code via /api/recuperar-pin */}
-                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B1220] p-4 flex flex-col gap-3">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        2. Código temporário por e-mail
-                      </h4>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        Gera um código de 6 dígitos (válido por 15 min) e solicita o envio para{' '}
-                        <strong>{OWNER_RECOVERY_EMAIL}</strong>.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={emailCodeBusy}
-                      onClick={() => void handleRequestEmailCode()}
-                      className="min-h-[42px] px-4 rounded-xl border border-[#38BDF8]/45 bg-[#38BDF8]/12 hover:bg-[#38BDF8]/20 text-xs sm:text-sm font-bold text-[#0284C7] dark:text-[#38BDF8] transition-colors cursor-pointer disabled:opacity-60"
-                    >
-                      {emailCodeBusy
-                        ? 'Enviando código...'
-                        : `Enviar código para ${OWNER_RECOVERY_EMAIL}`}
-                    </button>
-
-                    {emailCodeSentInfo && (
-                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                        {emailCodeSentInfo}
-                      </p>
-                    )}
-
-                    {(hasActiveRecoveryCode || emailCodeSentInfo) && (
-                      <form
-                        onSubmit={handleVerifyEmailCodeSubmit}
-                        className="pt-2 border-t border-slate-200 dark:border-white/10 flex flex-col gap-2.5"
-                        noValidate
-                      >
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          maxLength={6}
-                          value={emailCodeInput}
-                          onChange={(e) =>
-                            setEmailCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))
-                          }
-                          placeholder="Código de 6 dígitos"
-                          className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-[0.35em] text-base sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]"
-                        />
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="password"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            maxLength={4}
-                            value={codeNewPin}
-                            onChange={(e) =>
-                              setCodeNewPin(sanitizePinInput(e.target.value))
-                            }
-                            placeholder="Novo PIN"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-widest text-base sm:text-sm text-slate-900 dark:text-white"
-                          />
-                          <input
-                            type="password"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            maxLength={4}
-                            value={codeConfirmPin}
-                            onChange={(e) =>
-                              setCodeConfirmPin(sanitizePinInput(e.target.value))
-                            }
-                            placeholder="Confirmar"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-widest text-base sm:text-sm text-slate-900 dark:text-white"
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={recoveryBusy}
-                          className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
-                        >
-                          Validar código e salvar PIN
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )}
-      </div>
-    );
-  }
-
   // --- UNLOCKED DASHBOARD VIEW ---
   return (
     <div
@@ -1012,10 +478,10 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
           <button
             type="button"
             data-testid="admin-metrics-config-pin-btn"
-            onClick={openConfigModal}
+            onClick={onOpenConfigPin}
             className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111827] hover:border-[#38BDF8] text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <KeyIcon className="w-4 h-4 text-[#0284C7] dark:text-[#38BDF8] shrink-0" />
+            <PinKeyIcon className="w-4 h-4 text-[#0284C7] dark:text-[#38BDF8] shrink-0" />
             <span>Configurar PIN</span>
           </button>
 
@@ -1025,8 +491,8 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
             onClick={onLock}
             className="min-h-[42px] px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs sm:text-sm font-bold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <LockIcon className="w-4 h-4 shrink-0" />
-            <span>Bloquear aba</span>
+            <PinLockIcon className="w-4 h-4 shrink-0" />
+            <span>Bloquear</span>
           </button>
         </div>
       </div>
@@ -1368,9 +834,28 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
                           </span>
                         </div>
                       </div>
-                      <span className="text-base font-extrabold text-[#EA580C] dark:text-[#FF5A00] tabular-nums shrink-0">
-                        {formatBRL(order.total)}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0 -mr-1 -mt-1">
+                        <span className="text-base font-extrabold text-[#EA580C] dark:text-[#FF5A00] tabular-nums">
+                          {formatBRL(order.total)}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Ações do pedido ${order.codigo}`}
+                          aria-haspopup="menu"
+                          aria-expanded={orderMenuTarget?.order.id === order.id}
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setOrderMenuTarget((prev) =>
+                              prev?.order.id === order.id
+                                ? null
+                                : { order, anchorRect: rect }
+                            );
+                          }}
+                          className="w-11 h-11 rounded-xl inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+                        >
+                          <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
 
                     {order.clienteNome && order.clienteNome !== order.mesaNome && (
@@ -1401,7 +886,8 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
                     <th className="py-2.5 px-3">Origem</th>
                     <th className="py-2.5 px-3">Itens & Cliente</th>
                     <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 pl-3 text-right">Valor</th>
+                    <th className="py-2.5 px-3 text-right">Valor</th>
+                    <th className="py-2.5 pl-2 text-right w-12">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06] text-sm">
@@ -1454,10 +940,29 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
                             {badge.label}
                           </span>
                         </td>
-                        <td className="py-3 pl-3 text-right whitespace-nowrap align-top">
+                        <td className="py-3 px-3 text-right whitespace-nowrap align-top">
                           <span className="font-extrabold text-[#EA580C] dark:text-[#FF5A00] tabular-nums">
                             {formatBRL(order.total)}
                           </span>
+                        </td>
+                        <td className="py-2 pl-2 text-right whitespace-nowrap align-top">
+                          <button
+                            type="button"
+                            aria-label={`Ações do pedido ${order.codigo}`}
+                            aria-haspopup="menu"
+                            aria-expanded={orderMenuTarget?.order.id === order.id}
+                            onClick={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setOrderMenuTarget((prev) =>
+                                prev?.order.id === order.id
+                                  ? null
+                                  : { order, anchorRect: rect }
+                              );
+                            }}
+                            className="min-h-[40px] min-w-[40px] rounded-xl inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                          >
+                            <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                          </button>
                         </td>
                       </tr>
                     );
@@ -1469,181 +974,110 @@ export const AdminMetricsManager = memo(function AdminMetricsManager({
         )}
       </div>
 
-      {/* Modal: Configurar PIN (Alterar ou Restaurar para 8787) */}
-      {configModalOpen &&
+      {/* Floating 3-Dot Action Menu via React Portal (z-[80], never clipped) */}
+      {orderMenuTarget &&
+        createPortal(
+          <div
+            ref={orderMenuRef}
+            role="menu"
+            aria-label={`Menu do pedido ${orderMenuTarget.order.codigo}`}
+            style={{ top: orderMenuCoords.top, left: orderMenuCoords.left }}
+            className="fixed z-[80] w-[186px] rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111827] shadow-2xl p-1.5"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="history-menu-delete-order"
+              onClick={() => {
+                const target = orderMenuTarget.order;
+                setOrderMenuTarget(null);
+                setDeleteOrderError(null);
+                setDeleteOrderTarget(target);
+              }}
+              className="w-full min-h-[42px] px-3 rounded-xl text-left text-xs sm:text-sm font-bold text-red-500 dark:text-red-400 hover:bg-red-500/15 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Excluir pedido</span>
+            </button>
+          </div>,
+          document.body
+        )}
+
+      {/* Lightweight Delete Order Confirmation Modal */}
+      {deleteOrderTarget &&
         createPortal(
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Configurar PIN de segurança"
-            className="fixed inset-0 z-[76] flex items-center justify-center p-4"
+            aria-label="Confirmar exclusão do pedido"
+            data-testid="history-delete-order-modal"
+            className="fixed inset-0 z-[82] flex items-center justify-center p-4"
           >
             <div
-              onClick={() => !configBusy && setConfigModalOpen(false)}
+              onClick={() => !deletingOrder && setDeleteOrderTarget(null)}
               aria-hidden="true"
               className="fixed inset-0 bg-slate-950/80"
             />
-            <div className="sheet-panel-enter relative z-10 w-full max-w-md max-h-[90dvh] rounded-2xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#111827] shadow-2xl flex flex-col overflow-hidden duration-150 sm:duration-[110ms]">
-              <div className="shrink-0 px-5 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h3 className="font-display text-xl font-extrabold uppercase text-slate-900 dark:text-white">
-                    Configurar PIN
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Altere seu código de 4 dígitos ou restaure para o padrão.
-                  </p>
-                </div>
+            <div className="sheet-panel-enter relative z-10 w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#111827] shadow-2xl flex flex-col overflow-hidden duration-150 sm:duration-[110ms]">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2">
+                <h3 className="font-display text-xl font-extrabold uppercase text-slate-900 dark:text-white">
+                  Excluir pedido?
+                </h3>
                 <button
                   type="button"
-                  disabled={configBusy}
-                  onClick={() => setConfigModalOpen(false)}
+                  disabled={deletingOrder}
+                  onClick={() => setDeleteOrderTarget(null)}
                   aria-label="Fechar"
-                  className="w-10 h-10 rounded-xl border border-slate-200 dark:border-white/12 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+                  className="w-10 h-10 rounded-xl border border-slate-200 dark:border-white/12 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer shrink-0 disabled:opacity-60"
                 >
                   <CloseIcon className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 flex flex-col gap-5">
-                {configError && (
+              <div className="p-5 flex flex-col gap-4">
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Deseja excluir permanentemente o pedido{' '}
+                  <strong className="text-slate-900 dark:text-white">
+                    {deleteOrderTarget.codigo}
+                  </strong>{' '}
+                  ({getOriginLabel(deleteOrderTarget)} •{' '}
+                  <strong className="text-[#EA580C] dark:text-[#FF5A00]">
+                    {formatBRL(deleteOrderTarget.total)}
+                  </strong>
+                  )?
+                </p>
+
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs sm:text-sm text-red-700 dark:text-red-300 leading-relaxed">
+                  Esta ação não pode ser desfeita e removerá automaticamente este valor do faturamento e dos gráficos.
+                </div>
+
+                {deleteOrderError && (
                   <div
                     role="alert"
                     className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-300"
                   >
-                    {configError}
+                    {deleteOrderError}
                   </div>
                 )}
 
-                {/* 1. Change PIN Form */}
-                <form
-                  onSubmit={handleChangePinSubmit}
-                  className="flex flex-col gap-3"
-                  noValidate
-                >
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Alterar PIN atual
-                  </h4>
-
-                  <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor="config-current-pin"
-                      className="text-xs font-semibold text-slate-700 dark:text-slate-300"
-                    >
-                      PIN atual
-                    </label>
-                    <input
-                      id="config-current-pin"
-                      type="password"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={4}
-                      value={currentPinInput}
-                      onChange={(e) =>
-                        setCurrentPinInput(sanitizePinInput(e.target.value))
-                      }
-                      placeholder="••••"
-                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-[0.45em] font-bold text-base sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF5A00]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor="config-new-pin"
-                        className="text-xs font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Novo PIN (4 dígitos)
-                      </label>
-                      <input
-                        id="config-new-pin"
-                        type="password"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        maxLength={4}
-                        value={newPinInput}
-                        onChange={(e) =>
-                          setNewPinInput(sanitizePinInput(e.target.value))
-                        }
-                        placeholder="••••"
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-[0.4em] font-bold text-base sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF5A00]"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor="config-confirm-pin"
-                        className="text-xs font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        Confirmar novo PIN
-                      </label>
-                      <input
-                        id="config-confirm-pin"
-                        type="password"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        maxLength={4}
-                        value={confirmNewPinInput}
-                        onChange={(e) =>
-                          setConfirmNewPinInput(sanitizePinInput(e.target.value))
-                        }
-                        placeholder="••••"
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-center tracking-[0.4em] font-bold text-base sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF5A00]"
-                      />
-                    </div>
-                  </div>
-
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
-                    type="submit"
-                    disabled={configBusy}
-                    className="mt-1 min-h-[44px] px-4 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
+                    type="button"
+                    disabled={deletingOrder}
+                    onClick={() => setDeleteOrderTarget(null)}
+                    className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2436] text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    {configBusy ? 'Salvando...' : 'Salvar novo PIN'}
+                    Cancelar
                   </button>
-                </form>
-
-                {/* 2. Restore Default PIN (8787) */}
-                <div className="pt-4 border-t border-slate-200 dark:border-white/10 flex flex-col gap-2.5">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Restaurar PIN padrão
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Redefine o código de desbloqueio da aba no Firestore para o padrão inicial{' '}
-                    <strong>{DEFAULT_ADMIN_PIN}</strong>.
-                  </p>
-
-                  {!confirmRestoreDefault ? (
-                    <button
-                      type="button"
-                      disabled={configBusy}
-                      onClick={() => setConfirmRestoreDefault(true)}
-                      className="min-h-[42px] px-4 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 text-xs sm:text-sm font-bold transition-colors cursor-pointer"
-                    >
-                      Restaurar para o padrão ({DEFAULT_ADMIN_PIN})
-                    </button>
-                  ) : (
-                    <div className="rounded-xl border border-amber-500/45 bg-amber-500/10 p-3 flex flex-col gap-2.5">
-                      <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
-                        Confirmar restauração do PIN para {DEFAULT_ADMIN_PIN}?
-                      </p>
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          disabled={configBusy}
-                          onClick={() => setConfirmRestoreDefault(false)}
-                          className="min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="button"
-                          disabled={configBusy}
-                          onClick={() => void handleRestoreDefaultPin()}
-                          className="min-h-[38px] px-3.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
-                        >
-                          {configBusy ? 'Restaurando...' : 'Sim, restaurar'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    disabled={deletingOrder}
+                    data-testid="history-confirm-delete-order-btn"
+                    onClick={() => void handleConfirmDeleteOrder()}
+                    className="min-h-[44px] px-5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-xs sm:text-sm font-bold shadow-md shadow-red-600/25 transition-colors cursor-pointer"
+                  >
+                    {deletingOrder ? 'Excluindo...' : 'Sim, excluir'}
+                  </button>
                 </div>
               </div>
             </div>
