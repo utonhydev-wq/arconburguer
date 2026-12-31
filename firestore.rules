@@ -245,7 +245,8 @@ service cloud.firestore {
           'solicitacaoAlteracao',
           'solicitacaoAlteracaoEm',
           'createdAt',
-          'atualizadoEm'
+          'atualizadoEm',
+          'finalizadoAt'
         ])
         && data.codigo is string && data.codigo.size() >= 1 && data.codigo.size() <= 24
         && (data.tipo == 'local' || data.tipo == 'delivery')
@@ -267,7 +268,8 @@ service cloud.firestore {
         && data.solicitacaoAlteracao is bool
         && (!('solicitacaoAlteracaoEm' in data) || data.solicitacaoAlteracaoEm == null || data.solicitacaoAlteracaoEm is timestamp)
         && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp)
-        && (!('atualizadoEm' in data) || data.atualizadoEm == null || data.atualizadoEm is timestamp);
+        && (!('atualizadoEm' in data) || data.atualizadoEm == null || data.atualizadoEm is timestamp)
+        && (!('finalizadoAt' in data) || data.finalizadoAt == null || data.finalizadoAt is timestamp);
     }
 
     function isValidNewCustomerPedido(data) {
@@ -351,6 +353,11 @@ service cloud.firestore {
         && (!('atualizadoEm' in incoming()) || incoming().atualizadoEm == null || incoming().atualizadoEm is timestamp);
 
       allow delete: if isSignedIn();
+    }
+
+    // Admin security settings (PIN hash & temporary recovery code): authenticated admin only
+    match /configuracoes/{configId} {
+      allow read, write: if isSignedIn() && isValidId(configId);
     }
   }
 }

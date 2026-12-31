@@ -57,6 +57,7 @@ import {
 } from '../utils/comandasLogic';
 import { AdminComandasManager } from './AdminComandasManager';
 import { AdminMenuManager } from './AdminMenuManager';
+import { AdminMetricsManager } from './AdminMetricsManager';
 import {
   CloseIcon,
   DownloadIcon,
@@ -135,7 +136,7 @@ interface AdminPortalProps {
   onNotify: (message: string) => void;
 }
 
-type AdminSectionTab = 'promocoes' | 'cardapio' | 'comandas';
+type AdminSectionTab = 'promocoes' | 'cardapio' | 'comandas' | 'metricas';
 type AdminFilter = 'todas' | 'ativas' | 'pausadas' | 'agendadas';
 
 const FILTER_OPTIONS: CustomSelectOption<AdminFilter>[] = [
@@ -219,6 +220,7 @@ export const AdminPortal = memo(function AdminPortal({
 
   // Panel State
   const [activeTab, setActiveTab] = useState<AdminSectionTab>('promocoes');
+  const [metricsPinUnlocked, setMetricsPinUnlocked] = useState(false);
   const [filter, setFilter] = useState<AdminFilter>('todas');
   const [signingOut, setSigningOut] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -262,6 +264,9 @@ export const AdminPortal = memo(function AdminPortal({
     window.scrollTo({ top: 0, behavior: 'instant' });
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      if (!currentUser) {
+        setMetricsPinUnlocked(false);
+      }
       setAuthReady(true);
     });
     return unsub;
@@ -372,6 +377,7 @@ export const AdminPortal = memo(function AdminPortal({
     setSigningOut(true);
     setActionError(null);
     try {
+      setMetricsPinUnlocked(false);
       await signOut(auth);
       onNotify('Você saiu do Painel Admin.');
     } catch {
@@ -1007,9 +1013,59 @@ export const AdminPortal = memo(function AdminPortal({
               />
             )}
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            data-testid="admin-tab-metricas"
+            aria-selected={activeTab === 'metricas'}
+            onClick={() => setActiveTab('metricas')}
+            className={`min-h-[40px] px-4 sm:px-5 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-[background-color,color,transform] duration-200 cursor-pointer ${
+              activeTab === 'metricas'
+                ? 'bg-[#FF5A00] text-white shadow-sm shadow-[#FF5A00]/30'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="w-3.5 h-3.5 shrink-0"
+              aria-hidden="true"
+            >
+              {metricsPinUnlocked ? (
+                <>
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+                </>
+              ) : (
+                <>
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </>
+              )}
+            </svg>
+            <span>Histórico & Métricas</span>
+          </button>
         </div>
 
-        {activeTab === 'comandas' ? (
+        {activeTab === 'metricas' ? (
+          <AdminMetricsManager
+            user={user}
+            pedidos={pedidos}
+            loadingPedidos={loadingPedidos}
+            isUnlocked={metricsPinUnlocked}
+            onUnlock={() => setMetricsPinUnlocked(true)}
+            onLock={() => {
+              setMetricsPinUnlocked(false);
+              onNotify('Aba Histórico & Métricas bloqueada.');
+            }}
+            onNotify={onNotify}
+          />
+        ) : activeTab === 'comandas' ? (
           <AdminComandasManager
             mesas={mesas}
             loadingMesas={loadingMesas}

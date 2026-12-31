@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import extrairPromocaoHandler from './api/extrair-promocao.ts';
 import extrairCardapioHandler from './api/extrair-cardapio.ts';
 import chatAtendenteHandler from './api/chat-atendente.ts';
+import recuperarPinHandler from './api/recuperar-pin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,6 +36,13 @@ async function startServer() {
     express.json({ limit: '64kb' }),
     (req, res) => {
       void chatAtendenteHandler(req, res);
+    }
+  );
+  app.all(
+    '/api/recuperar-pin',
+    express.json({ limit: '16kb' }),
+    (req, res) => {
+      void recuperarPinHandler(req, res);
     }
   );
 

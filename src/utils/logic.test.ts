@@ -63,6 +63,26 @@ import {
 } from './chatAtendente';
 import chatAtendenteHandler from '../../api/chat-atendente';
 import extrairCardapioHandler from '../../api/extrair-cardapio';
+import recuperarPinHandler, {
+  resetRecoveryRateLimitForTests,
+} from '../../api/recuperar-pin';
+import {
+  buildAvailableMonthOptions,
+  buildRevenueChartSeries,
+  computeOriginSplit,
+  computeRevenueKPIs,
+  DEFAULT_ADMIN_PIN,
+  DEFAULT_ADMIN_PIN_HASH,
+  filterHistoryOrders,
+  formatOrderHistoryDateTimeBR,
+  hashAdminPin,
+  hashRecoveryCode,
+  isValidPinFormat,
+  OWNER_RECOVERY_EMAIL,
+  sanitizePinInput,
+  verifyAdminPin,
+  verifyRecoveryCode,
+} from './metricsLogic';
 import {
   buildDefaultCatalogSeed,
   createEmptyMenuItemDraft,
@@ -1088,6 +1108,262 @@ test('comandasLogic: WhatsApp mask/validation, QR URL parsing, combined table na
     }),
     63
   );
+});
+
+test('metricsLogic: PIN hashing (default 8787), recovery codes, Brasília KPIs, charts, and origin split', () => {
+  // Default PIN 8787 & SHA-256 verification
+  assert.equal(DEFAULT_ADMIN_PIN, '8787');
+  assert.equal(isValidPinFormat('8787'), true);
+  assert.equal(isValidPinFormat('878'), false);
+  assert.equal(isValidPinFormat('87a7'), false);
+  assert.equal(sanitizePinInput('8a7-8799'), '8787');
+  assert.equal(verifyAdminPin('8787', null), true);
+  assert.equal(verifyAdminPin('8787', DEFAULT_ADMIN_PIN_HASH), true);
+  assert.equal(verifyAdminPin('1234', DEFAULT_ADMIN_PIN_HASH), false);
+
+  const customHash = hashAdminPin('4321');
+  assert.notEqual(customHash, '4321');
+  assert.equal(customHash.length, 64);
+  assert.equal(verifyAdminPin('4321', customHash), true);
+  assert.equal(verifyAdminPin('8787', customHash), false);
+
+  // Recovery code verification & expiration
+  const codeHash = hashRecoveryCode('654321');
+  const baseNow = Date.UTC(2026, 6, 15, 22, 0, 0); // 2026-07-15 19:00 BRT (Wednesday)
+  assert.equal(
+    verifyRecoveryCode('654321', codeHash, baseNow + 60_000, baseNow).valid,
+    true
+  );
+  assert.equal(
+    verifyRecoveryCode('000000', codeHash, baseNow + 60_000, baseNow).reason,
+    'mismatch'
+  );
+  assert.equal(
+    verifyRecoveryCode('654321', codeHash, baseNow - 1, baseNow).reason,
+    'expired'
+  );
+
+  // Sample orders across Today (Jul 15), Yesterday (Jul 14), Earlier This Week (Jul 13), Earlier This Month (Jul 2), Earlier This Year (May 10)
+  const makeOrder = (overrides: Partial<PedidoDoc> = {}): PedidoDoc => ({
+    id: 'p1',
+    codigo: '#1001',
+    tipo: 'local',
+    mesaId: 'm1',
+    mesaNome: 'Mesa 1',
+    mesaTipo: 'individual',
+    clienteNome: 'Cliente',
+    whatsappCliente: '',
+    whatsappNormalizado: '',
+    modalidadeDelivery: null,
+    endereco: '',
+    formaPagamento: 'Na mesa',
+    trocoPara: '',
+    itens: [
+      {
+        itemId: 'b1',
+        name: 'Vácuo',
+        quantity: 1,
+        unitBasePrice: 30,
+        extras: [],
+        lineTotal: 30,
+      },
+    ],
+    total: 30,
+    observacoesGerais: '',
+    statusConfirmacao: 'confirmado',
+    statusCozinha: 'entregue',
+    solicitacaoAlteracao: false,
+    solicitacaoAlteracaoEmMs: null,
+    createdAtMs: baseNow,
+    finalizadoAtMs: baseNow + 900_000,
+    ...overrides,
+  });
+
+  const orders: PedidoDoc[] = [
+    // Today (Jul 15 19:00 BRT): Local R$ 60 + Delivery R$ 90 = R$ 150
+    makeOrder({ id: 'today-local', tipo: 'local', total: 60, createdAtMs: baseNow }),
+    makeOrder({
+      id: 'today-delivery',
+      tipo: 'delivery',
+      mesaId: null,
+      mesaNome: null,
+      modalidadeDelivery: 'delivery',
+      total: 90,
+      createdAtMs: baseNow - 30 * 60 * 1000,
+    }),
+    // Canceled & unconfirmed pending orders MUST NOT enter revenue or history
+    makeOrder({
+      id: 'today-canceled',
+      tipo: 'delivery',
+      total: 500,
+      statusConfirmacao: 'cancelado',
+      createdAtMs: baseNow,
+    }),
+    makeOrder({
+      id: 'today-pending',
+      tipo: 'delivery',
+      total: 250,
+      statusConfirmacao: 'aguardando_confirmacao',
+      statusCozinha: 'aguardando',
+      createdAtMs: baseNow,
+    }),
+    // Yesterday (Jul 14 20:00 BRT): R$ 100 -> Today vs Yesterday = +50%
+    makeOrder({
+      id: 'yesterday-local',
+      tipo: 'local',
+      total: 100,
+      createdAtMs: Date.UTC(2026, 6, 14, 23, 0, 0),
+    }),
+    // Monday same week (Jul 13 19:00 BRT): R$ 50
+    makeOrder({
+      id: 'mon-week',
+      tipo: 'delivery',
+      total: 50,
+      createdAtMs: Date.UTC(2026, 6, 13, 22, 0, 0),
+    }),
+    // Earlier this month (Jul 2 19:00 BRT): R$ 200
+    makeOrder({
+      id: 'jul-early',
+      tipo: 'local',
+      total: 200,
+      createdAtMs: Date.UTC(2026, 6, 2, 22, 0, 0),
+    }),
+    // Earlier this year (May 10 19:00 BRT): R$ 300
+    makeOrder({
+      id: 'may-order',
+      tipo: 'delivery',
+      total: 300,
+      createdAtMs: Date.UTC(2026, 4, 10, 22, 0, 0),
+    }),
+  ];
+
+  // Format check DD/MM/YYYY • HH:mm
+  assert.equal(formatOrderHistoryDateTimeBR(baseNow), '15/07/2026 • 19:00');
+
+  // Filtering checks
+  const todayFiltered = filterHistoryOrders(orders, {
+    period: 'hoje',
+    origin: 'todos',
+    nowMs: baseNow,
+  });
+  assert.deepEqual(
+    todayFiltered.map((o) => o.id),
+    ['today-local', 'today-delivery']
+  );
+
+  const mayFiltered = filterHistoryOrders(orders, {
+    period: 'mes_especifico',
+    origin: 'delivery',
+    specificMonthKey: '2026-05',
+    nowMs: baseNow,
+  });
+  assert.deepEqual(
+    mayFiltered.map((o) => o.id),
+    ['may-order']
+  );
+
+  // KPIs
+  const mesFiltered = filterHistoryOrders(orders, {
+    period: 'mes',
+    origin: 'todos',
+    nowMs: baseNow,
+  });
+  const kpis = computeRevenueKPIs(orders, mesFiltered, baseNow);
+  assert.equal(kpis.hojeTotal, 150);
+  assert.equal(kpis.hojePedidos, 2);
+  assert.equal(kpis.ontemTotal, 100);
+  assert.equal(kpis.hojeVsOntemPct, 50);
+  assert.equal(kpis.semanaTotal, 300); // 150 + 100 + 50
+  assert.equal(kpis.mesTotal, 500); // 300 + 200
+  assert.equal(kpis.mesPedidos, 5);
+  assert.equal(kpis.ticketMedioMes, 100);
+  assert.equal(kpis.anoTotal, 800); // 500 + 300
+  assert.equal(kpis.anoPedidos, 6);
+
+  // Origin split for today: Local 60 (40%) vs Delivery 90 (60%)
+  const split = computeOriginSplit(todayFiltered);
+  assert.equal(split.localTotal, 60);
+  assert.equal(split.deliveryTotal, 90);
+  assert.equal(split.localPct, 40);
+  assert.equal(split.deliveryPct, 60);
+
+  // Chart series lengths & totals
+  const series7d = buildRevenueChartSeries(orders, '7d', baseNow);
+  assert.equal(series7d.length, 7);
+  assert.equal(series7d[series7d.length - 1].total, 150);
+
+  const seriesMes = buildRevenueChartSeries(orders, 'mes', baseNow);
+  assert.equal(seriesMes.length, 31); // July has 31 days
+
+  const seriesAno = buildRevenueChartSeries(orders, 'ano', baseNow);
+  assert.equal(seriesAno.length, 12);
+  assert.equal(seriesAno[6].total, 500); // July
+  assert.equal(seriesAno[4].total, 300); // May
+
+  // Available months dropdown options
+  const monthOpts = buildAvailableMonthOptions(orders, baseNow);
+  assert.ok(monthOpts.length >= 12);
+  assert.equal(monthOpts[0].value, '2026-07');
+});
+
+test('api/recuperar-pin: enforces POST, locks strictly to owner email, validates code, and falls back gracefully without RESEND_API_KEY', async () => {
+  resetRecoveryRateLimitForTests();
+  const createMockRes = () => {
+    let statusCode = 200;
+    let jsonBody: unknown = null;
+    return {
+      res: {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(payload: unknown) {
+          jsonBody = payload;
+        },
+        setHeader() {},
+      },
+      getStatus: () => statusCode,
+      getBody: () => jsonBody as Record<string, unknown>,
+    };
+  };
+
+  // Rejects GET
+  const getMock = createMockRes();
+  await recuperarPinHandler({ method: 'GET' }, getMock.res);
+  assert.equal(getMock.getStatus(), 405);
+
+  // Rejects arbitrary email (anti-open-relay)
+  const wrongEmailMock = createMockRes();
+  await recuperarPinHandler(
+    { method: 'POST', body: { email: 'invasor@example.com', code: '123456' } },
+    wrongEmailMock.res
+  );
+  assert.equal(wrongEmailMock.getStatus(), 403);
+
+  // Rejects malformed code
+  const badCodeMock = createMockRes();
+  await recuperarPinHandler(
+    { method: 'POST', body: { email: OWNER_RECOVERY_EMAIL, code: '12' } },
+    badCodeMock.res
+  );
+  assert.equal(badCodeMock.getStatus(), 400);
+
+  // Graceful response when RESEND_API_KEY is unset
+  const prevResend = process.env.RESEND_API_KEY;
+  try {
+    delete process.env.RESEND_API_KEY;
+    const unconfiguredMock = createMockRes();
+    await recuperarPinHandler(
+      { method: 'POST', body: { email: OWNER_RECOVERY_EMAIL, code: '654321' } },
+      unconfiguredMock.res
+    );
+    assert.equal(unconfiguredMock.getStatus(), 200);
+    assert.equal(unconfiguredMock.getBody().sent, false);
+    assert.equal(unconfiguredMock.getBody().configured, false);
+  } finally {
+    if (prevResend === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = prevResend;
+  }
 });
 
 

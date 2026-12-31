@@ -217,6 +217,9 @@ function mapDocToPedido(id: string, data: Record<string, unknown>): PedidoDoc {
       ? timestampToMs(data.solicitacaoAlteracaoEm, 0)
       : null,
     createdAtMs: timestampToMs(data.createdAt, Date.now()),
+    finalizadoAtMs: data.finalizadoAt
+      ? timestampToMs(data.finalizadoAt, 0)
+      : null,
   };
 }
 
@@ -285,8 +288,8 @@ export function useComandas(options: { listenOrders: boolean }) {
     setLoadingPedidos(true);
     const q = query(
       collection(db, PEDIDOS_COLLECTION),
-      orderBy('createdAt', 'asc'),
-      limit(180)
+      orderBy('createdAt', 'desc'),
+      limit(500)
     );
 
     const unsubscribe = onSnapshot(
@@ -576,10 +579,14 @@ export function useComandas(options: { listenOrders: boolean }) {
 
   const advanceKitchenStatus = useCallback(
     async (pedidoId: string, nextStatus: PedidoCozinhaStatus): Promise<void> => {
-      await updateDoc(doc(db, PEDIDOS_COLLECTION, pedidoId), {
+      const payload: Record<string, unknown> = {
         statusCozinha: nextStatus,
         atualizadoEm: serverTimestamp(),
-      });
+      };
+      if (nextStatus === 'pronto' || nextStatus === 'entregue') {
+        payload.finalizadoAt = serverTimestamp();
+      }
+      await updateDoc(doc(db, PEDIDOS_COLLECTION, pedidoId), payload);
     },
     []
   );

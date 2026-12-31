@@ -67,6 +67,7 @@ export interface PedidoDoc {
   solicitacaoAlteracao: boolean;
   solicitacaoAlteracaoEmMs: number | null;
   createdAtMs: number;
+  finalizadoAtMs?: number | null;
 }
 
 export interface TableLinkParam {

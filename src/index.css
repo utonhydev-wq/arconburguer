@@ -228,6 +228,40 @@ html:not(.dark) .card-brasa-gelo {
   animation: admin-tab-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Single 550ms ease-out GPU-only chart entrance for Histórico & Métricas */
+@keyframes metrics-grow-y {
+  from {
+    transform: scaleY(0);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes metrics-grow-x {
+  from {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.metrics-bar-grow-y {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: metrics-grow-y 550ms ease-out both;
+}
+
+.metrics-bar-grow-x {
+  transform-origin: left center;
+  animation: metrics-grow-x 550ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -236,7 +270,9 @@ html:not(.dark) .card-brasa-gelo {
   .animate-wa-ring,
   .animate-status-dot,
   .animate-promo-shimmer,
-  .admin-tab-panel-enter {
+  .admin-tab-panel-enter,
+  .metrics-bar-grow-y,
+  .metrics-bar-grow-x {
     animation: none !important;
   }
   .animate-promo-shimmer {

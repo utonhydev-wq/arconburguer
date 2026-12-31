@@ -145,7 +145,8 @@
           "enum": ["aguardando", "na_fila", "preparando", "pronto", "entregue"]
         },
         "solicitacaoAlteracao": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "finalizadoAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "codigo",
@@ -155,6 +156,18 @@
         "statusCozinha",
         "solicitacaoAlteracao"
       ]
+    },
+    "ConfiguracaoSegurancaPin": {
+      "title": "ConfiguracaoSegurancaPin",
+      "description": "Hash SHA-256 do PIN de 4 digitos e codigo temporario de recuperacao da aba Historico & Metricas.",
+      "type": "object",
+      "properties": {
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "recoveryCodeHash": { "type": "string", "maxLength": 128 },
+        "recoveryExpiresAtMs": { "type": "number" },
+        "atualizadoEm": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pinHash"]
     }
   },
   "firestore": {
@@ -186,7 +199,13 @@
       "schema": {
         "$ref": "#/entities/Pedido"
       },
-      "description": "Colecao de pedidos locais e Delivery sincronizados em tempo real na Comanda Geral."
+      "description": "Colecao de pedidos locais e Delivery sincronizados em tempo real na Comanda Geral e no Historico & Metricas."
+    },
+    "/configuracoes/{configId}": {
+      "schema": {
+        "$ref": "#/entities/ConfiguracaoSegurancaPin"
+      },
+      "description": "Configuracoes administrativas protegidas por autenticacao, incluindo o hash do PIN do dono."
     }
   }
 }
