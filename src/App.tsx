@@ -30,6 +30,7 @@ import { useStoreStatus } from './hooks/useStoreStatus';
 import { useTheme } from './hooks/useTheme';
 import {
   buildCartKey,
+  buildPromotionCartItem,
   CartItem,
   getCartCount,
 } from './utils/catalogLogic';
@@ -40,6 +41,7 @@ import {
   TableLinkParam,
 } from './utils/comandasLogic';
 import { formatLiveMenuForAI } from './utils/menuAdminLogic';
+import { Promotion } from './utils/promotionsLogic';
 import { AppViewMode, resolveAppViewMode } from './utils/pwaLogic';
 
 const CART_STORAGE_KEY = 'arcon-burguer-cart-v1';
@@ -322,6 +324,26 @@ function AppContent() {
     [handleAddToCart]
   );
 
+  const handleAddPromotionToCart = useCallback(
+    (promo: Promotion) => {
+      const incoming = buildPromotionCartItem(promo);
+      setCart((prev) => {
+        const idx = prev.findIndex((i) => i.cartKey === incoming.cartKey);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = {
+            ...next[idx],
+            quantity: next[idx].quantity + incoming.quantity,
+          };
+          return next;
+        }
+        return [...prev, incoming];
+      });
+      showToast('Promoção adicionada à sacola');
+    },
+    [showToast]
+  );
+
   const handleUpdateQuantity = useCallback((cartKey: string, delta: number) => {
     setCart((prev) =>
       prev
@@ -552,6 +574,7 @@ function AppContent() {
           <PromotionsPage
             promotions={activePromotions}
             onBackToMenu={handleBackToMenu}
+            onAddPromotion={handleAddPromotionToCart}
           />
         </main>
       ) : (
@@ -571,6 +594,7 @@ function AppContent() {
           <PromotionsBanner
             promotions={activePromotions}
             onOpenAllPromotions={handleOpenAllPromotions}
+            onAddPromotion={handleAddPromotionToCart}
           />
 
           <MenuCatalog

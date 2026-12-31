@@ -343,8 +343,16 @@ export const CartDrawer = memo(function CartDrawer({
                             </p>
                           )}
                           {item.notes && (
-                            <p className="text-xs italic text-slate-500 dark:text-slate-400 mt-0.5">
-                              Obs.: {item.notes}
+                            <p
+                              className={`text-xs mt-0.5 ${
+                                item.category === 'promocao'
+                                  ? 'text-slate-600 dark:text-slate-300'
+                                  : 'italic text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {item.category === 'promocao'
+                                ? item.notes
+                                : `Obs.: ${item.notes}`}
                             </p>
                           )}
                         </div>

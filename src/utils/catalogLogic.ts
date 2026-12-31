@@ -21,7 +21,7 @@ export interface CartItem {
   cartKey: string;
   itemId: string;
   name: string;
-  category: 'burger' | 'porcoes' | 'bebidas' | 'molhos';
+  category: 'burger' | 'porcoes' | 'bebidas' | 'molhos' | 'promocao';
   unitBasePrice: number;
   variantLabel?: string;
   includedSauce?: string;
@@ -110,6 +110,48 @@ export function buildCartKey(params: {
     extraIds,
     cleanNotes,
   ].join('|');
+}
+
+export interface PromotionCartInput {
+  id: string;
+  titulo: string;
+  descricao?: string;
+  precoPromocional: number;
+}
+
+export function summarizePromotionDescription(
+  descricao?: string,
+  maxLength = 140
+): string | undefined {
+  const collapsed = (descricao ?? '').replace(/\s+/g, ' ').trim();
+  if (!collapsed) return undefined;
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
+}
+
+export function buildPromotionCartItem(promo: PromotionCartInput): CartItem {
+  const cleanTitle = promo.titulo.trim() || 'Promoção Arcon';
+  const itemId = `promo-${promo.id}`;
+  const variantLabel = normalizeText(cleanTitle).includes('promocao')
+    ? undefined
+    : 'Promoção';
+  const notes = summarizePromotionDescription(promo.descricao);
+  const price =
+    Number.isFinite(promo.precoPromocional) && promo.precoPromocional > 0
+      ? Math.round(promo.precoPromocional * 100) / 100
+      : 0;
+
+  return {
+    cartKey: buildCartKey({ itemId, variantLabel, notes }),
+    itemId,
+    name: cleanTitle,
+    category: 'promocao',
+    unitBasePrice: price,
+    variantLabel,
+    extras: [],
+    notes,
+    quantity: 1,
+  };
 }
 
 export function getAllSearchableItems(): SearchResultEntry[] {
@@ -272,7 +314,8 @@ export function buildWhatsAppOrderMessage(
       lines.push(`   • Adicionais/Extras: ${extrasList}`);
     }
     if (item.notes && item.notes.trim()) {
-      lines.push(`   • Obs.: ${item.notes.trim()}`);
+      const label = item.category === 'promocao' ? 'Detalhes' : 'Obs.';
+      lines.push(`   • ${label}: ${item.notes.trim()}`);
     }
   });
 

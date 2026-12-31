@@ -1,21 +1,23 @@
 import React, { memo, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ShoppingBag } from 'lucide-react';
 import { formatBRL } from '../utils/catalogLogic';
 import {
-  buildPromotionWhatsAppUrl,
   getPromotionValidityBadge,
   Promotion,
 } from '../utils/promotionsLogic';
-import { CloseIcon, WhatsAppIcon } from './BrandGraphics';
+import { CloseIcon } from './BrandGraphics';
 
 interface PromotionsPageProps {
   promotions: Promotion[];
   onBackToMenu: () => void;
+  onAddPromotion: (promo: Promotion) => void;
 }
 
 export const PromotionsPage = memo(function PromotionsPage({
   promotions,
   onBackToMenu,
+  onAddPromotion,
 }: PromotionsPageProps) {
   const [entered, setEntered] = useState(false);
   const [zoomedPromo, setZoomedPromo] = useState<Promotion | null>(null);
@@ -94,7 +96,7 @@ export const PromotionsPage = memo(function PromotionsPage({
             Todas as <span className="text-[#EA580C] dark:text-[#FF5A00]">Promoções</span>
           </h1>
           <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-[#94A3B8]">
-            Ofertas especiais na brasa por tempo limitado. Toque na imagem para ampliar ou peça direto no WhatsApp.
+            Ofertas especiais na brasa por tempo limitado. Toque na imagem para ampliar ou adicione direto à sacola.
           </p>
         </div>
 
@@ -204,15 +206,15 @@ export const PromotionsPage = memo(function PromotionsPage({
                         </div>
                       </div>
 
-                      <a
-                        href={buildPromotionWhatsAppUrl(promo)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3.5 py-2 text-xs sm:text-sm rounded-xl shrink-0 bg-[#FF5A00] hover:bg-[#EA580C] active:scale-[0.98] text-white font-bold inline-flex items-center justify-center gap-1.5 shadow-sm shadow-[#FF5A00]/25 transition-colors whitespace-nowrap"
+                      <button
+                        type="button"
+                        data-testid={`promo-page-add-${promo.id}`}
+                        onClick={() => onAddPromotion(promo)}
+                        className="min-h-[40px] px-3.5 py-2 text-xs sm:text-sm rounded-xl shrink-0 bg-[#FF5A00] hover:bg-[#EA580C] active:scale-[0.98] text-white font-bold inline-flex items-center justify-center gap-1.5 shadow-sm shadow-[#FF5A00]/25 transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        <WhatsAppIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                        <span>Pedir no WhatsApp</span>
-                      </a>
+                        <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                        <span>Adicionar à Sacola</span>
+                      </button>
                     </div>
                   </div>
                 </article>

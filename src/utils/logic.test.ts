@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { getStoreStatus } from './storeHours';
 import {
   buildCartKey,
+  buildPromotionCartItem,
   buildWhatsAppOrderMessage,
   CartItem,
   CheckoutFormData,
   filterCatalogItems,
+  getCartCount,
   getCartSubtotal,
+  summarizePromotionDescription,
   validateCheckoutForm,
 } from './catalogLogic';
 import { generateAssistantReply } from './assistantLogic';
@@ -100,6 +103,7 @@ import {
 import {
   buildCombinedTableName,
   buildTableLinkUrl,
+  cartItemsToPedidoItems,
   countActiveComandasBadge,
   findPendingDeliveryDuplicate,
   formatBrazilWhatsAppMask,
@@ -1518,9 +1522,84 @@ test('metricsLogic: deleting an order from history immediately recalculates all 
   assert.equal(series7dAfter[series7dAfter.length - 1].orderCount, 1);
 });
 
+test('promotions-to-bag: builds promo CartItem, sums into bag total, converts to Firestore PedidoItem, and formats WhatsApp delivery message', () => {
+  const promoCartItem = buildPromotionCartItem({
+    id: 'promo-combo-1',
+    titulo: 'Combo Na Brasa',
+    descricao: '   Rei das Curvas + Batata P + Refrigerante lata gelado   ',
+    precoPromocional: 24.9,
+  });
 
+  assert.equal(promoCartItem.itemId, 'promo-promo-combo-1');
+  assert.equal(promoCartItem.name, 'Combo Na Brasa');
+  assert.equal(promoCartItem.category, 'promocao');
+  assert.equal(promoCartItem.variantLabel, 'Promoção');
+  assert.equal(promoCartItem.unitBasePrice, 24.9);
+  assert.equal(promoCartItem.quantity, 1);
+  assert.equal(
+    promoCartItem.notes,
+    'Rei das Curvas + Batata P + Refrigerante lata gelado'
+  );
 
+  // Avoid redundant "(Promoção)" suffix when title already mentions "Promoção"
+  const titledPromo = buildPromotionCartItem({
+    id: 'promo-2',
+    titulo: 'PROMOÇÃO DE FIM DE ANO',
+    descricao: 'A'.repeat(160),
+    precoPromocional: 20,
+  });
+  assert.equal(titledPromo.variantLabel, undefined);
+  assert.equal(titledPromo.notes?.length, 140);
+  assert.equal(titledPromo.notes?.endsWith('…'), true);
+  assert.equal(summarizePromotionDescription('   '), undefined);
 
+  // Combines cleanly with regular menu items in bag count & subtotal
+  const burgerItem: CartItem = {
+    cartKey: buildCartKey({ itemId: 'r-22' }),
+    itemId: 'r-22',
+    name: 'R-22',
+    category: 'burger',
+    unitBasePrice: 15,
+    extras: [],
+    quantity: 1,
+  };
+  const cart: CartItem[] = [
+    { ...promoCartItem, quantity: 2 },
+    burgerItem,
+  ];
+  assert.equal(getCartCount(cart), 3);
+  assert.equal(Number(getCartSubtotal(cart).toFixed(2)), 64.8);
 
+  // Converts seamlessly to Firestore PedidoItem (used by both Mesas/Local and Delivery -> Comandas & Histórico)
+  const pedidoItems = cartItemsToPedidoItems(cart);
+  assert.equal(pedidoItems.length, 2);
+  assert.equal(pedidoItems[0].itemId, 'promo-promo-combo-1');
+  assert.equal(pedidoItems[0].name, 'Combo Na Brasa');
+  assert.equal(pedidoItems[0].variantLabel, 'Promoção');
+  assert.equal(pedidoItems[0].quantity, 2);
+  assert.equal(pedidoItems[0].unitBasePrice, 24.9);
+  assert.equal(Number(pedidoItems[0].lineTotal.toFixed(2)), 49.8);
+  assert.equal(
+    pedidoItems[0].notes,
+    'Rei das Curvas + Batata P + Refrigerante lata gelado'
+  );
 
-
+  // Formats cleanly inside the unified WhatsApp checkout message
+  const msg = buildWhatsAppOrderMessage(
+    cart,
+    {
+      fulfillment: 'delivery',
+      customerName: 'Lucas',
+      customerWhatsapp: '(81) 99539-4367',
+      address: 'Rua Principal, 120',
+      paymentMethod: 'Pix',
+      needsChange: false,
+      changeFor: '',
+    },
+    '#0042'
+  );
+  assert.match(msg, /2x Combo Na Brasa \(Promoção\)/);
+  assert.match(msg, /Detalhes: Rei das Curvas \+ Batata P \+ Refrigerante lata gelado/);
+  assert.match(msg, /49,80/);
+  assert.match(msg, /64,80/);
+});

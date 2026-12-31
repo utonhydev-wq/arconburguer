@@ -1,20 +1,21 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { ShoppingBag } from 'lucide-react';
 import { formatBRL } from '../utils/catalogLogic';
 import {
-  buildPromotionWhatsAppUrl,
   getPromotionValidityBadge,
   Promotion,
 } from '../utils/promotionsLogic';
-import { WhatsAppIcon } from './BrandGraphics';
 
 interface PromotionsBannerProps {
   promotions: Promotion[];
   onOpenAllPromotions: () => void;
+  onAddPromotion: (promo: Promotion) => void;
 }
 
 export const PromotionsBanner = memo(function PromotionsBanner({
   promotions,
   onOpenAllPromotions,
+  onAddPromotion,
 }: PromotionsBannerProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -224,15 +225,15 @@ export const PromotionsBanner = memo(function PromotionsBanner({
                           </div>
                         </div>
 
-                        <a
-                          href={buildPromotionWhatsAppUrl(promo)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm shadow-[#FF5A00]/25 transition-colors whitespace-nowrap"
+                        <button
+                          type="button"
+                          data-testid={`promo-banner-add-${promo.id}`}
+                          onClick={() => onAddPromotion(promo)}
+                          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm shadow-[#FF5A00]/25 transition-colors whitespace-nowrap cursor-pointer"
                         >
-                          <WhatsAppIcon className="w-4 h-4 shrink-0" />
-                          <span>Pedir Promoção</span>
-                        </a>
+                          <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Adicionar à Sacola</span>
+                        </button>
                       </div>
                     </div>
                   </article>
