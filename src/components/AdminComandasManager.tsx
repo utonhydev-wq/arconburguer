@@ -1482,18 +1482,30 @@ export const AdminComandasManager = memo(function AdminComandasManager({
                           </button>
                         </div>
 
-                        {statusMeta.nextStatus && statusMeta.nextButtonLabel && (
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() =>
-                              void handleAdvanceStatus(order, statusMeta.nextStatus!)
-                            }
-                            className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                            aria-label={`Cancelar pedido ${order.codigo}`}
+                            onClick={() => setCancelOrderTarget(order)}
+                            className="min-h-[42px] px-3.5 rounded-xl border border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/15 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
                           >
-                            {isBusy ? 'Atualizando...' : statusMeta.nextButtonLabel}
+                            Cancelar
                           </button>
-                        )}
+
+                          {statusMeta.nextStatus && statusMeta.nextButtonLabel && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleAdvanceStatus(order, statusMeta.nextStatus!)
+                              }
+                              className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              {isBusy ? 'Atualizando...' : statusMeta.nextButtonLabel}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </article>
                   );
@@ -2028,7 +2040,14 @@ export const AdminComandasManager = memo(function AdminComandasManager({
                 Cancelar pedido {cancelOrderTarget.codigo}?
               </h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                O pedido de <strong>{cancelOrderTarget.clienteNome || getOriginLabel(cancelOrderTarget)}</strong> será removido da fila.
+                O pedido de{' '}
+                <strong>
+                  {cancelOrderTarget.clienteNome || getOriginLabel(cancelOrderTarget)}
+                </strong>{' '}
+                {cancelOrderTarget.tipo === 'delivery' &&
+                cancelOrderTarget.statusConfirmacao === 'confirmado'
+                  ? 'será cancelado e removido imediatamente do Delivery e da fila da Cozinha.'
+                  : 'será removido imediatamente da fila.'}
               </p>
               <div className="mt-5 flex items-center justify-end gap-2">
                 <button
