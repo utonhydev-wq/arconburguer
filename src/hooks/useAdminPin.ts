@@ -155,22 +155,8 @@ export function useAdminPin(enabled: boolean) {
       const codeHash = hashRecoveryCode(code);
       const expiresAtMs = Date.now() + RECOVERY_CODE_TTL_MS;
 
-      await setDoc(
-        doc(db, CONFIG_COLLECTION, PIN_DOC_ID),
-        {
-          pinHash: pinState.pinHash || DEFAULT_ADMIN_PIN_HASH,
-          recoveryCodeHash: codeHash,
-          recoveryExpiresAtMs: expiresAtMs,
-          atualizadoEm: serverTimestamp(),
-        },
-        { merge: true }
-      );
-
-      setPinState((prev) => ({
-        ...prev,
-        recoveryCodeHash: codeHash,
-        recoveryExpiresAtMs: expiresAtMs,
-      }));
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 20_000);
 
       try {
         const res = await fetch('/api/recuperar-pin', {
@@ -180,6 +166,7 @@ export function useAdminPin(enabled: boolean) {
             email: OWNER_RECOVERY_EMAIL,
             code,
           }),
+          signal: controller.signal,
         });
         const data = (await res.json().catch(() => ({}))) as {
           sent?: boolean;
@@ -187,30 +174,53 @@ export function useAdminPin(enabled: boolean) {
           message?: string;
           error?: string;
         };
-        if (data.sent) {
+
+        if (res.ok && data.sent === true) {
+          await setDoc(
+            doc(db, CONFIG_COLLECTION, PIN_DOC_ID),
+            {
+              pinHash: pinState.pinHash || DEFAULT_ADMIN_PIN_HASH,
+              recoveryCodeHash: codeHash,
+              recoveryExpiresAtMs: expiresAtMs,
+              atualizadoEm: serverTimestamp(),
+            },
+            { merge: true }
+          );
+
+          setPinState((prev) => ({
+            ...prev,
+            recoveryCodeHash: codeHash,
+            recoveryExpiresAtMs: expiresAtMs,
+          }));
+
           return {
             sent: true,
             configured: true,
             message:
               data.message ||
-              `Código temporário enviado para ${OWNER_RECOVERY_EMAIL}.`,
+              `Código de 6 dígitos enviado para ${OWNER_RECOVERY_EMAIL}. Ele expira em 10 minutos.`,
           };
         }
+
         return {
           sent: false,
           configured: Boolean(data.configured),
           message:
             data.error ||
             data.message ||
-            'O envio automático de e-mail não está configurado no servidor no momento. Tente novamente em instantes.',
+            'Não foi possível enviar o código por e-mail agora. Tente novamente em instantes.',
         };
-      } catch {
+      } catch (err) {
+        const isAbort = err instanceof Error && err.name === 'AbortError';
         return {
           sent: false,
-          configured: false,
-          message:
-            'Não foi possível contatar o serviço de e-mail agora. Verifique sua conexão e tente novamente.',
+          configured: true,
+          message: isAbort
+            ? 'Tempo esgotado (20s) ao tentar enviar o código por e-mail. Tente novamente.'
+            : 'Não foi possível contatar o servidor para enviar o e-mail agora. Verifique sua conexão e tente novamente.',
         };
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     }, [pinState.pinHash]);
 

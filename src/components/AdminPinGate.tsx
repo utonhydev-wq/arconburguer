@@ -169,13 +169,18 @@ export const AdminPinLockScreen = memo(function AdminPinLockScreen({
   const handleSendRecoveryCode = useCallback(async () => {
     setSendingCode(true);
     setRecoveryError(null);
+    setRecoveryStatus(null);
     try {
       const result = await requestEmailRecoveryCode();
-      setRecoveryStatus({
-        tone: result.sent ? 'success' : 'info',
-        text: result.message,
-      });
-      setRecoveryStep(2);
+      if (result.sent) {
+        setRecoveryStatus({
+          tone: 'success',
+          text: result.message,
+        });
+        setRecoveryStep(2);
+      } else {
+        setRecoveryError(result.message);
+      }
     } catch {
       setRecoveryError(
         'Não foi possível enviar o código agora. Verifique sua conexão e tente novamente.'

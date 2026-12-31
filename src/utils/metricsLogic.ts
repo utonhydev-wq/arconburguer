@@ -3,7 +3,7 @@ import { PedidoDoc } from './comandasLogic';
 export const OWNER_RECOVERY_EMAIL = 'arconburguer@gmail.com';
 export const DEFAULT_ADMIN_PIN = '8787';
 export const PIN_HASH_DOMAIN = 'arcon-burguer:pin-v1';
-export const RECOVERY_CODE_TTL_MS = 15 * 60 * 1000; // 15 minutos
+export const RECOVERY_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutos
 
 export type MetricsPeriodFilter =
   | 'hoje'

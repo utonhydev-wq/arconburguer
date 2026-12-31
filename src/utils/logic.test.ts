@@ -1306,7 +1306,7 @@ test('metricsLogic: PIN hashing (default 8787), recovery codes, Brasília KPIs, 
   assert.equal(monthOpts[0].value, '2026-07');
 });
 
-test('api/recuperar-pin: enforces POST, locks strictly to owner email, validates code, and falls back gracefully without RESEND_API_KEY', async () => {
+test('api/recuperar-pin: enforces POST, locks to owner email, sends Resend HTML email, and returns clear Portuguese errors on failure', async () => {
   resetRecoveryRateLimitForTests();
   const createMockRes = () => {
     let statusCode = 200;
@@ -1348,21 +1348,87 @@ test('api/recuperar-pin: enforces POST, locks strictly to owner email, validates
   );
   assert.equal(badCodeMock.getStatus(), 400);
 
-  // Graceful response when RESEND_API_KEY is unset
   const prevResend = process.env.RESEND_API_KEY;
+  const prevFrom = process.env.RESEND_FROM_EMAIL;
+  const prevFetch = globalThis.fetch;
+
   try {
+    // 1. Missing RESEND_API_KEY returns 503 with clear Portuguese error (never fakes sent)
     delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_EMAIL;
     const unconfiguredMock = createMockRes();
     await recuperarPinHandler(
       { method: 'POST', body: { email: OWNER_RECOVERY_EMAIL, code: '654321' } },
       unconfiguredMock.res
     );
-    assert.equal(unconfiguredMock.getStatus(), 200);
+    assert.equal(unconfiguredMock.getStatus(), 503);
     assert.equal(unconfiguredMock.getBody().sent, false);
     assert.equal(unconfiguredMock.getBody().configured, false);
+    assert.match(String(unconfiguredMock.getBody().error), /RESEND_API_KEY/);
+
+    // 2. Real Resend POST payload verification (success case)
+    process.env.RESEND_API_KEY = 're_test_key_placeholder';
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(url);
+      capturedInit = init;
+      return new Response(JSON.stringify({ id: 'email_123' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const okMock = createMockRes();
+    await recuperarPinHandler(
+      { method: 'POST', body: { email: OWNER_RECOVERY_EMAIL, code: '482910' } },
+      okMock.res
+    );
+    assert.equal(okMock.getStatus(), 200);
+    assert.equal(okMock.getBody().sent, true);
+    assert.equal(capturedUrl, 'https://api.resend.com/emails');
+    assert.equal(capturedInit?.method, 'POST');
+    const hdrs = capturedInit?.headers as Record<string, string>;
+    assert.equal(hdrs.Authorization, 'Bearer re_test_key_placeholder');
+    assert.equal(hdrs['Content-Type'], 'application/json');
+    const payload = JSON.parse(String(capturedInit?.body)) as {
+      from: string;
+      to: string[];
+      subject: string;
+      html: string;
+    };
+    assert.equal(payload.from, 'Arcon Burguer <onboarding@resend.dev>');
+    assert.deepEqual(payload.to, ['arconburguer@gmail.com']);
+    assert.equal(payload.subject, 'Código para redefinir o PIN — Arcon Burguer');
+    assert.match(payload.html, /482910/);
+    assert.match(payload.html, /10 minutos/);
+
+    // 3. Resend API error returns 502 with explicit Portuguese reason (never fakes sent)
+    globalThis.fetch = (async () => {
+      return new Response(
+        JSON.stringify({ message: 'API key is invalid' }),
+        {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    }) as typeof fetch;
+
+    const errMock = createMockRes();
+    await recuperarPinHandler(
+      { method: 'POST', body: { email: OWNER_RECOVERY_EMAIL, code: '482910' } },
+      errMock.res
+    );
+    assert.equal(errMock.getStatus(), 502);
+    assert.equal(errMock.getBody().sent, false);
+    assert.match(String(errMock.getBody().error), /RESEND_API_KEY inválida/);
   } finally {
+    globalThis.fetch = prevFetch;
     if (prevResend === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = prevResend;
+    if (prevFrom === undefined) delete process.env.RESEND_FROM_EMAIL;
+    else process.env.RESEND_FROM_EMAIL = prevFrom;
+    resetRecoveryRateLimitForTests();
   }
 });
 
