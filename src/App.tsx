@@ -285,6 +285,7 @@ function AppContent() {
         <FloatingStackAndChat
           cartCount={cartCount}
           status={status}
+          activePromotions={activePromotions}
           onOpenCart={handleOpenCart}
         />
       )}

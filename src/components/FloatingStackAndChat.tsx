@@ -1,9 +1,17 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { BRAND } from '../data/menuData';
 import {
   ASSISTANT_QUICK_CHIPS,
   generateAssistantReply,
 } from '../utils/assistantLogic';
+import {
+  buildChatPromoSummaries,
+  buildChatStatusContext,
+  CLIENT_CHAT_TIMEOUT_MS,
+  MAX_HISTORY_MESSAGES,
+  sliceRecentChatHistory,
+} from '../utils/chatAtendente';
+import { getPromotionValidityBadge, Promotion } from '../utils/promotionsLogic';
 import { StoreStatus } from '../utils/storeHours';
 import {
   AssistantEmblemIcon,
@@ -15,6 +23,7 @@ import {
 interface FloatingStackAndChatProps {
   cartCount: number;
   status: StoreStatus;
+  activePromotions: Promotion[];
   onOpenCart: () => void;
 }
 
@@ -28,10 +37,12 @@ interface ChatMessage {
 export const FloatingStackAndChat = memo(function FloatingStackAndChat({
   cartCount,
   status,
+  activePromotions,
   onOpenCart,
 }: FloatingStackAndChatProps) {
   const [chatOpen, setChatOpen] = useState(false);
   const [input, setInput] = useState('');
+  const [isTyping, setIsTyping] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: 'welcome',
@@ -42,6 +53,22 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
 
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -49,7 +76,7 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
     if (area) {
       area.scrollTop = area.scrollHeight;
     }
-  }, [messages, chatOpen]);
+  }, [messages, isTyping, chatOpen]);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -60,30 +87,106 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [chatOpen]);
 
-  const sendMessage = (textToSend: string) => {
-    const trimmed = textToSend.trim();
-    if (!trimmed) return;
+  const sendMessage = useCallback(
+    async (textToSend: string) => {
+      const trimmed = textToSend.trim();
+      if (!trimmed || isTyping) return;
 
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      sender: 'user',
-      text: trimmed,
-    };
-    const reply = generateAssistantReply(trimmed, new Date());
-    const botMsg: ChatMessage = {
-      id: `a-${Date.now() + 1}`,
-      sender: 'assistant',
-      text: reply.text,
-      showWhatsAppCta: reply.showWhatsAppCta,
-    };
+      const userMsg: ChatMessage = {
+        id: `u-${Date.now()}`,
+        sender: 'user',
+        text: trimmed,
+      };
 
-    setMessages((prev) => [...prev, userMsg, botMsg]);
-    setInput('');
-  };
+      const updatedHistory = [...messagesRef.current, userMsg];
+      messagesRef.current = updatedHistory;
+      setMessages(updatedHistory);
+      setInput('');
+      setIsTyping(true);
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      const timeoutId = window.setTimeout(() => {
+        controller.abort();
+      }, CLIENT_CHAT_TIMEOUT_MS);
+
+      try {
+        const recentMessages = sliceRecentChatHistory(
+          updatedHistory,
+          MAX_HISTORY_MESSAGES
+        );
+        const promoSummaries = buildChatPromoSummaries(
+          activePromotions,
+          (promo) => getPromotionValidityBadge(promo as Promotion)
+        );
+        const statusContext = buildChatStatusContext(status);
+
+        const response = await fetch('/api/chat-atendente', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: recentMessages,
+            status: statusContext,
+            promocoesAtivas: promoSummaries,
+          }),
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = (await response.json()) as {
+          reply?: unknown;
+          showWhatsAppCta?: unknown;
+        };
+        const replyText =
+          typeof data.reply === 'string' ? data.reply.trim() : '';
+        if (!replyText) {
+          throw new Error('Empty AI reply');
+        }
+
+        if (!isMountedRef.current) return;
+        const botMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          sender: 'assistant',
+          text: replyText,
+          showWhatsAppCta: Boolean(data.showWhatsAppCta),
+        };
+        setMessages((prev) => [...prev, botMsg]);
+      } catch {
+        if (!isMountedRef.current) return;
+        // Seamless smart fallback to local attendant logic + WhatsApp button (zero technical errors)
+        const fallback = generateAssistantReply(
+          trimmed,
+          new Date(),
+          activePromotions
+        );
+        const botMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          sender: 'assistant',
+          text: fallback.text,
+          showWhatsAppCta: true,
+        };
+        setMessages((prev) => [...prev, botMsg]);
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        if (isMountedRef.current) {
+          setIsTyping(false);
+        }
+      }
+    },
+    [isTyping, activePromotions, status]
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    sendMessage(input);
+    void sendMessage(input);
   };
 
   return (
@@ -157,6 +260,24 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
               </div>
             ))}
 
+            {/* Discreet Typing Indicator while waiting for Gemini */}
+            {isTyping && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="chat-typing-indicator"
+                className="flex flex-col items-start"
+              >
+                <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm px-3 py-2 text-xs text-slate-500 dark:text-slate-300 bg-white dark:bg-[#1B2436] border border-slate-200 dark:border-white/10">
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-[#38BDF8] animate-pulse"
+                  />
+                  <span>Digitando...</span>
+                </div>
+              </div>
+            )}
+
             {/* 4 Quick Chips in 2x2 grid INSIDE scrollable message area */}
             <div className="pt-1">
               <div className="grid grid-cols-2 gap-1.5">
@@ -164,8 +285,9 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
                   <button
                     key={chip}
                     type="button"
-                    onClick={() => sendMessage(chip)}
-                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#1B2436] hover:border-[#38BDF8] text-[11px] font-semibold text-slate-700 dark:text-slate-200 text-left leading-tight transition-colors cursor-pointer"
+                    disabled={isTyping}
+                    onClick={() => void sendMessage(chip)}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#1B2436] hover:border-[#38BDF8] disabled:opacity-60 text-[11px] font-semibold text-slate-700 dark:text-slate-200 text-left leading-tight transition-colors cursor-pointer"
                   >
                     {chip}
                   </button>
@@ -186,12 +308,13 @@ export const FloatingStackAndChat = memo(function FloatingStackAndChat({
               onChange={(e) => setInput(e.target.value)}
               placeholder="Pergunte sobre o cardápio..."
               aria-label="Mensagem para o atendente"
-              className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#1B2436] text-base sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+              className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#1B2436] text-[16px] sm:text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             />
             <button
               type="submit"
+              disabled={isTyping || !input.trim()}
               aria-label="Enviar mensagem"
-              className="min-h-[40px] px-3.5 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#FF5A00] hover:bg-[#EA580C] disabled:opacity-60 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
             >
               Enviar
             </button>

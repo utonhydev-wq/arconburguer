@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import extrairPromocaoHandler from './api/extrair-promocao.ts';
+import chatAtendenteHandler from './api/chat-atendente.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,12 +14,19 @@ async function startServer() {
 
   app.disable('x-powered-by');
 
-  // Mount serverless-compatible API route with strict JSON size cap
+  // Mount serverless-compatible API routes with strict JSON size caps
   app.all(
     '/api/extrair-promocao',
     express.json({ limit: '1mb' }),
     (req, res) => {
       void extrairPromocaoHandler(req, res);
+    }
+  );
+  app.all(
+    '/api/chat-atendente',
+    express.json({ limit: '64kb' }),
+    (req, res) => {
+      void chatAtendenteHandler(req, res);
     }
   );
 

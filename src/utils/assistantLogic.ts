@@ -10,6 +10,7 @@ import {
   PORCOES,
 } from '../data/menuData';
 import { formatBRL, normalizeText } from './catalogLogic';
+import { getPromotionValidityBadge, Promotion } from './promotionsLogic';
 import { getStoreStatus } from './storeHours';
 
 export interface AssistantReply {
@@ -26,10 +27,39 @@ export const ASSISTANT_QUICK_CHIPS = [
 
 export function generateAssistantReply(
   rawInput: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  activePromotions: ReadonlyArray<Promotion> = []
 ): AssistantReply {
   const q = normalizeText(rawInput);
   const status = getStoreStatus(now);
+
+  // 0. Live Promotions from Firestore
+  if (/\b(promocao|promocoes|promo|oferta|ofertas|desconto|combo)\b/.test(q)) {
+    if (activePromotions.length === 0) {
+      return {
+        text:
+          `No momento não temos promoções ativas cadastradas.\n\n` +
+          `Mas nosso cardápio completo na brasa (Linha 100g, 150g Premium, porções e bebidas geladas) está disponível para você montar seu pedido!`,
+        showWhatsAppCta: true,
+      };
+    }
+
+    const promoLines = activePromotions.map((p) => {
+      const pricePart =
+        p.precoOriginal && p.precoOriginal > p.precoPromocional
+          ? `De ${formatBRL(p.precoOriginal)} por ${formatBRL(p.precoPromocional)}`
+          : `Por ${formatBRL(p.precoPromocional)}`;
+      const validity = getPromotionValidityBadge(p);
+      return `• ${p.titulo} (${pricePart}${validity ? ` • ${validity}` : ''})${
+        p.descricao ? ` — ${p.descricao}` : ''
+      }`;
+    });
+
+    return {
+      text: `Promoções ativas agora na Arcon Burguer:\n${promoLines.join('\n')}\n\nQuer pedir alguma delas? Clique no botão do WhatsApp abaixo!`,
+      showWhatsAppCta: true,
+    };
+  }
 
   // 1. Live hours / open or closed
   if (

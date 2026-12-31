@@ -47,6 +47,21 @@ import {
   PWA_BANNER_DISMISS_DAYS,
   resolveAppViewMode,
 } from './pwaLogic';
+import {
+  buildAtendenteSystemInstruction,
+  buildChatConversationInput,
+  buildChatPromoSummaries,
+  buildChatStatusContext,
+  CHAT_MODELS,
+  cleanAssistantReplyText,
+  CLIENT_CHAT_TIMEOUT_MS,
+  MAX_HISTORY_MESSAGES,
+  SERVER_CHAT_TIMEOUT_MS,
+  shouldShowWhatsAppCta,
+  sliceRecentChatHistory,
+  validateChatRequestBody,
+} from './chatAtendente';
+import chatAtendenteHandler from '../../api/chat-atendente';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -590,6 +605,152 @@ test('pwaLogic: /?admin=1 routing, iOS & standalone detection, 7-day dismissal, 
   assert.ok(manifest.icons.some((i: { sizes: string }) => i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i: { sizes: string }) => i.sizes === '512x512'));
 });
+
+test('chatAtendente: models, timeouts, 6-message cap, PII stripping, systemInstruction, and WhatsApp CTA', () => {
+  assert.deepEqual(CHAT_MODELS, ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+  assert.equal(SERVER_CHAT_TIMEOUT_MS, 25_000);
+  assert.equal(CLIENT_CHAT_TIMEOUT_MS, 30_000);
+  assert.equal(MAX_HISTORY_MESSAGES, 6);
+
+  // Slices strictly last 6 messages and strips unknown fields
+  const longHistory = Array.from({ length: 10 }, (_, idx) => ({
+    sender: idx % 2 === 0 ? 'user' : 'assistant',
+    text: `Mensagem ${idx + 1}`,
+    cpf: '000.000.000-00',
+  }));
+  const sliced = sliceRecentChatHistory(longHistory);
+  assert.equal(sliced.length, 6);
+  assert.equal(sliced[0].text, 'Mensagem 5');
+  assert.equal(sliced[5].text, 'Mensagem 10');
+  assert.deepEqual(Object.keys(sliced[0]).sort(), ['role', 'text']);
+
+  // Validates request body, strips visitor PII, and sanitizes promo summaries
+  const promos = buildChatPromoSummaries([
+    {
+      titulo: 'Combo Na Brasa',
+      descricao: 'R-22 + Batata P',
+      precoOriginal: 22,
+      precoPromocional: 18,
+    },
+  ]);
+  const liveStatus = buildChatStatusContext(getStoreStatus(spDate('2026-12-29T19:30:00')));
+  const validReq = validateChatRequestBody({
+    messages: [
+      { role: 'user', text: 'Quais promoções estão ativas?' },
+      { role: 'assistant', text: 'Temos o Combo Na Brasa!' },
+      { role: 'user', text: 'Quero fazer um pedido' },
+    ],
+    status: liveStatus,
+    promocoesAtivas: promos,
+    visitorEmail: 'cliente@exemplo.com',
+    visitorPhone: '81999999999',
+  });
+  assert.equal(validReq.valid, true);
+  if (validReq.valid) {
+    assert.equal(validReq.data.messages.length, 3);
+    assert.equal(validReq.data.status.compactLabel, 'Aberto');
+    assert.equal(validReq.data.promocoesAtivas.length, 1);
+    assert.deepEqual(Object.keys(validReq.data).sort(), [
+      'messages',
+      'promocoesAtivas',
+      'status',
+    ]);
+
+    const sys = buildAtendenteSystemInstruction(
+      validReq.data.status,
+      validReq.data.promocoesAtivas
+    );
+    assert.match(sys, /Atendente Arcon/);
+    assert.match(sys, /R-22 \(R\$ 15,00/);
+    assert.match(sys, /Vácuo \(R\$ 32,00/);
+    assert.match(sys, /Combo Na Brasa: De R\$ 22,00 por R\$ 18,00/);
+    assert.match(sys, /Status atual: Aberto/);
+    assert.match(sys, /Pix, Dinheiro \(com opção de troco\), Cartão de Crédito e Débito/);
+    assert.match(sys, /@arcon_burguer/);
+    assert.match(sys, /\+55 81 9539-4367/);
+    assert.match(sys, /NUNCA invente/);
+
+    const emptyPromoSys = buildAtendenteSystemInstruction(validReq.data.status, []);
+    assert.match(emptyPromoSys, /No momento não há promoções ativas cadastradas/);
+
+    const inputPrompt = buildChatConversationInput(validReq.data.messages);
+    assert.match(inputPrompt, /Cliente: Quero fazer um pedido/);
+  }
+
+  // Rejects empty/invalid bodies
+  assert.equal(validateChatRequestBody({ messages: [] }).valid, false);
+  assert.equal(validateChatRequestBody({ messages: [{ role: 'assistant', text: 'Oi' }] }).valid, false);
+
+  // Plain-text cleanup strips raw markdown asterisks/headings
+  assert.equal(
+    cleanAssistantReplyText('### Opções\n* **Vácuo (R$ 32,00):** Pão australiano.'),
+    'Opções\n• Vácuo (R$ 32,00): Pão australiano.'
+  );
+
+  // WhatsApp CTA detection on ordering intent
+  assert.equal(shouldShowWhatsAppCta('Quero fazer um pedido de 2 burgers', 'Ótima escolha!'), true);
+  assert.equal(shouldShowWhatsAppCta('O que vem no Águia?', 'Leva catupiry empanado e carne 150g.'), false);
+
+  // Local fallback handles live promotions accurately
+  const fallbackNoPromo = generateAssistantReply('Tem promoção hoje?', spDate('2026-12-29T19:30:00'), []);
+  assert.match(fallbackNoPromo.text, /não temos promoções ativas/i);
+  assert.equal(fallbackNoPromo.showWhatsAppCta, true);
+});
+
+test('api/chat-atendente: enforces POST, validates body, handles missing GEMINI_API_KEY, and checks vercel.json', async () => {
+  const createMockRes = () => {
+    let statusCode = 200;
+    let jsonBody: unknown = null;
+    const headers: Record<string, string> = {};
+    return {
+      res: {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(payload: unknown) {
+          jsonBody = payload;
+        },
+        setHeader(name: string, value: string) {
+          headers[name.toLowerCase()] = value;
+        },
+      },
+      getStatus: () => statusCode,
+      getBody: () => jsonBody as Record<string, unknown>,
+    };
+  };
+
+  // Rejects non-POST
+  const getMock = createMockRes();
+  await chatAtendenteHandler({ method: 'GET' }, getMock.res);
+  assert.equal(getMock.getStatus(), 405);
+
+  const prevKey = process.env.GEMINI_API_KEY;
+  try {
+    delete process.env.GEMINI_API_KEY;
+    const noKeyMock = createMockRes();
+    await chatAtendenteHandler(
+      { method: 'POST', body: { messages: [{ role: 'user', text: 'Oi' }] } },
+      noKeyMock.res
+    );
+    assert.equal(noKeyMock.getStatus(), 503);
+    assert.equal(noKeyMock.getBody().code, 'GEMINI_KEY_UNAVAILABLE');
+
+    process.env.GEMINI_API_KEY = 'test-placeholder';
+    const badBodyMock = createMockRes();
+    await chatAtendenteHandler({ method: 'POST', body: { messages: [] } }, badBodyMock.res);
+    assert.equal(badBodyMock.getStatus(), 400);
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+  }
+
+  // Ensure vercel.json configures maxDuration: 60 for api/*.ts
+  const vercelPath = path.resolve(process.cwd(), 'vercel.json');
+  const vercelConfig = JSON.parse(fs.readFileSync(vercelPath, 'utf8'));
+  assert.equal(vercelConfig.functions['api/*.ts'].maxDuration, 60);
+});
+
 
 
 
